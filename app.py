@@ -18,20 +18,27 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 MUSE_URL = "https://muse.ai/"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
 
 
-def muse_dependency_dir():
-    return Path(tempfile.gettempdir()) / f"qmg-muse-deps-cp{sys.version_info.major}{sys.version_info.minor}"
+def muse_dependency_home():
+    base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+    return base / "QMG Muse Studio" / "Dependencies" / sys.implementation.cache_tag
 
 
 def load_muse_playwright():
-    directory = muse_dependency_dir()
-    if (directory / "playwright" / "sync_api" / "__init__.py").is_file() and str(directory) not in sys.path:
-        sys.path.insert(0, str(directory))
+    home = muse_dependency_home()
+    try:
+        name = (home / "active.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        name = ""
+    if re.fullmatch(r"playwright-[a-zA-Z0-9_-]+", name):
+        directory = home / name
+        if (directory / "playwright" / "sync_api" / "__init__.py").is_file() and str(directory) not in sys.path:
+            sys.path.insert(0, str(directory))
     from playwright.sync_api import sync_playwright
     return sync_playwright
 def fetch_update_file(filename, limit, ref="main"):
@@ -1115,16 +1122,27 @@ class CardStudio(StudioServices):
 
     def install_muse_playwright(self, cards):
         try:
-            directory = muse_dependency_dir()
+            home = muse_dependency_home()
+            home.mkdir(parents=True, exist_ok=True)
+            directory = Path(tempfile.mkdtemp(prefix="playwright-", dir=home))
             result = subprocess.run(
                 [sys.executable, "-m", "pip", "install", "--target", str(directory),
-                 "--upgrade", "--disable-pip-version-check", "--retries", "1",
+                 "--disable-pip-version-check", "--retries", "1",
                  "--timeout", "20", "playwright==1.66.0"],
                 capture_output=True, timeout=240, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if result.returncode:
                 raise RuntimeError(result.stderr.decode("utf-8", errors="replace").strip()[-500:] or "pip báo lỗi.")
-            load_muse_playwright()
+            checked = subprocess.run(
+                [sys.executable, "-c",
+                 "import sys; sys.path.insert(0,sys.argv[1]); "
+                 "from playwright.sync_api import sync_playwright; "
+                 "driver=sync_playwright().start(); driver.stop()", str(directory)],
+                capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if checked.returncode:
+                raise RuntimeError("Playwright đã tải nhưng không khởi động được trên bản Python này.")
+            replace_source(home / "active.txt", directory.name.encode("utf-8"))
             self.events.put(("playwright_ready", cards))
         except (OSError, ImportError, RuntimeError, subprocess.TimeoutExpired) as exc:
             self.events.put(("playwright_error", str(exc)))
