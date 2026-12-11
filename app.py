@@ -18,7 +18,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 MUSE_URL = "https://muse.ai/"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
@@ -233,7 +233,7 @@ class StudioServices:
         version = release["version"]
         if messagebox.askyesno(
             "Update từ GitHub",
-            f"Cài phiên bản {version}? Lưu các prompt đang soạn trước khi khởi động lại.",
+            f"Cài phiên bản {version}? QMG sẽ lưu các card đang soạn rồi tự mở lại.",
         ):
             self.status.set(f"Đang tải phiên bản {version}…")
             threading.Thread(target=self.update_worker, args=(release,), daemon=True).start()
@@ -773,16 +773,18 @@ class CardStudio(StudioServices):
         if not filename:
             return
         try:
-            for card, editor, *_ in self.card_widgets:
-                card["prompt"] = editor.get("1.0", "end-1c")
-            boards = {key: [new_card(c["mode"], c["prompt"], c["files"]) for c in board]
-                      for key, board in self.boards.items()}
-            write_project(filename, {"format": "qmg-muse-studio-2", "boards": boards,
-                                     "prefix": self.prefix.get(), "ratio": self.ratio.get(),
-                                     "count": self.count.get(), "references": self.references})
+            write_project(filename, self.project_snapshot())
             self.status.set(f"Đã lưu {Path(filename).name}")
         except (OSError, ValueError) as exc:
             messagebox.showerror("Lưu dự án", str(exc))
+
+    def project_snapshot(self):
+        for card, editor, *_ in self.card_widgets:
+            card["prompt"] = editor.get("1.0", "end-1c")
+        boards = {key: [new_card(c["mode"], c["prompt"], c["files"]) for c in board]
+                  for key, board in self.boards.items()}
+        return {"format": "qmg-muse-studio-2", "boards": boards, "prefix": self.prefix.get(),
+                "ratio": self.ratio.get(), "count": self.count.get(), "references": self.references}
 
     def load_project(self):
         if self.running:
@@ -791,28 +793,62 @@ class CardStudio(StudioServices):
         if not filename:
             return
         try:
-            project = json.loads(Path(filename).read_text(encoding="utf-8-sig"))
-            marker = project["format"]
-            if marker == "qmg-muse-studio-1":
-                boards = {"text": [new_card("text", prompt) for prompt in split_prompts(project["prompts"])]}
-            elif marker == "qmg-muse-studio-2":
-                boards = {}
-                for page in self.boards:
-                    cards = project["boards"].get(page, [])
-                    boards[page] = [new_card(c["mode"], c["prompt"], c["files"]) for c in cards
-                                    if c["mode"] in CARD_MODES and isinstance(c["prompt"], str)
-                                    and isinstance(c["files"], list) and all(isinstance(p, str) for p in c["files"])]
-            else:
-                raise ValueError("Chưa hỗ trợ định dạng dự án này.")
-            self.sync_cards()
-            self.boards.update(boards)
-            self.prefix.set(project.get("prefix", ""))
-            self.ratio.set(project.get("ratio", "9:16"))
-            self.count.set(int(project.get("count", 1)))
-            self.references = project.get("references", [])
-            self.show_page("text" if marker == "qmg-muse-studio-1" else self.page)
+            self.apply_project(json.loads(Path(filename).read_text(encoding="utf-8-sig")))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             messagebox.showerror("Mở dự án", str(exc))
+
+    def apply_project(self, project):
+        marker = project["format"]
+        if marker == "qmg-muse-studio-1":
+            boards = {"text": [new_card("text", prompt) for prompt in split_prompts(project["prompts"])]}
+        elif marker == "qmg-muse-studio-2":
+            boards = {}
+            for page in self.boards:
+                cards = project["boards"].get(page, [])
+                boards[page] = [new_card(c["mode"], c["prompt"], c["files"]) for c in cards
+                                if c["mode"] in CARD_MODES and isinstance(c["prompt"], str)
+                                and isinstance(c["files"], list) and all(isinstance(p, str) for p in c["files"])]
+        else:
+            raise ValueError("Chưa hỗ trợ định dạng dự án này.")
+        self.sync_cards()
+        self.boards.update(boards)
+        self.prefix.set(project.get("prefix", ""))
+        self.ratio.set(project.get("ratio", "9:16"))
+        self.count.set(int(project.get("count", 1)))
+        self.references = project.get("references", [])
+        self.show_page("text" if marker == "qmg-muse-studio-1" else self.page)
+
+    def restart_after_update(self, version):
+        draft = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix="qmg-muse-restart-", suffix=".json", delete=False) as file:
+                draft = Path(file.name)
+            write_project(draft, {"project": self.project_snapshot(), "page": self.page,
+                                  "exe": self.exe.get(), "config": self.config.get()})
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--resume-update", str(draft)])
+        except (OSError, ValueError, tk.TclError) as exc:
+            if draft is not None:
+                try:
+                    draft.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self.set_busy(False)
+            self.status.set(f"Đã cài {version}. Chưa tự mở lại được.")
+            messagebox.showerror("Update", f"Lưu dự án rồi mở lại QMG.\n{exc}")
+            return False
+        self.root.destroy()
+        return True
+
+    def restore_after_update(self, draft):
+        state = json.loads(draft.read_text(encoding="utf-8"))
+        page = state.get("page")
+        if page in PAGES:
+            self.page = page
+        self.exe.set(state.get("exe", self.exe.get()))
+        self.config.set(state.get("config", ""))
+        self.apply_project(state["project"])
+        draft.unlink()
+        self.status.set(f"Đã cập nhật lên {VERSION} và khôi phục các card đang soạn.")
 
     def build_settings(self):
         for label, variable, chooser in (
@@ -1282,8 +1318,8 @@ try {
                 self.handle_release(value)
             elif event == "installed":
                 self.update_installed = True
-                self.set_busy(False)
-                self.status.set(f"Đã cài {value}. Lưu dự án rồi mở lại.")
+                if self.restart_after_update(value):
+                    return
             elif event == "update_error":
                 self.set_busy(False)
                 self.status.set("Cập nhật chưa hoàn tất")
@@ -1293,5 +1329,12 @@ try {
 
 if __name__ == "__main__":
     window = tk.Tk()
-    CardStudio(window)
+    studio = CardStudio(window)
+    if len(sys.argv) == 3 and sys.argv[1] == "--resume-update":
+        draft = Path(sys.argv[2]).resolve()
+        if draft.parent == Path(tempfile.gettempdir()).resolve() and draft.name.startswith("qmg-muse-restart-") and draft.suffix == ".json":
+            try:
+                studio.restore_after_update(draft)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, tk.TclError) as exc:
+                messagebox.showerror("Khôi phục sau cập nhật", str(exc))
     window.mainloop()
