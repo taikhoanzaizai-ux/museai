@@ -10,14 +10,16 @@ import sys
 import tempfile
 import threading
 import urllib.request
+import uuid
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
+MUSE_URL = "https://muse.ai/"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
 
@@ -287,6 +289,50 @@ def write_project(path, data):
     replace_source(Path(path), json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
+class MuseProfiles:
+    def __init__(self, directory):
+        self.directory = directory
+        self.index = directory / "accounts.json"
+
+    def list(self):
+        if not self.index.exists():
+            return []
+        profiles = json.loads(self.index.read_text(encoding="utf-8"))
+        if not isinstance(profiles, list) or any(
+            not isinstance(profile, dict)
+            or not isinstance(profile.get("name"), str)
+            or not re.fullmatch(r"[a-f0-9]{32}", str(profile.get("id", "")))
+            for profile in profiles
+        ):
+            raise ValueError("Tệp hồ sơ Muse không hợp lệ.")
+        return profiles
+
+    def add(self, name):
+        name = name.strip()
+        if not name or len(name) > 60 or not name.isprintable():
+            raise ValueError("Nickname phải dài từ 1 đến 60 ký tự.")
+        profiles = self.list()
+        if any(profile["name"].casefold() == name.casefold() for profile in profiles):
+            raise ValueError("Nickname này đã tồn tại.")
+        profile = {"id": uuid.uuid4().hex, "name": name}
+        self.directory.mkdir(parents=True, exist_ok=True)
+        write_project(self.index, [*profiles, profile])
+        return profile
+
+    def launch(self, profile):
+        paths = []
+        for key in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+            parent = os.environ.get(key)
+            if parent:
+                paths.append(Path(parent) / "Microsoft/Edge/Application/msedge.exe")
+        browser = next((path for path in paths if path.is_file()), None)
+        if browser is None:
+            raise ValueError("Không tìm thấy Microsoft Edge trên máy.")
+        user_data = self.directory / "profiles" / profile["id"]
+        user_data.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen([str(browser), f"--user-data-dir={user_data.resolve()}", "--new-window", MUSE_URL])
+
+
 def available_fields(tool, schema_type):
     return [key for key, schema in tool.get("inputSchema", {}).get("properties", {}).items()
             if isinstance(schema, dict) and schema.get("type") in (None, schema_type)]
@@ -396,6 +442,8 @@ class CardStudio(StudioServices):
         self.speech_rate = tk.IntVar(value=0)
         self.ffmpeg = tk.StringVar(value=r"D:\Codex\Muse\ffmpeg\bin\ffmpeg.exe")
         self.page = "text"
+        self.muse_profiles = MuseProfiles(
+            Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "QMG Muse Studio" / "MuseAccounts")
         self.boards = {mode: [new_card(mode)] for mode in CARD_MODES}
         self.boards["youtube"].append(new_card("youtube"))
         self.boards["workflow"] = []
@@ -477,8 +525,7 @@ class CardStudio(StudioServices):
         elif page == "upscale":
             self.build_upscale()
         elif page == "accounts":
-            ttk.Label(self.body, text="Xem trạng thái qua công cụ chỉ đọc do Muse công bố.").pack(anchor="w")
-            self.submit = self.button(self.body, "Kiểm tra tài khoản", self.read_accounts, accent=True)
+            self.build_accounts()
         else:
             ttk.Label(self.body, text="Proxy tùy chọn do người dùng cấu hình trong ứng dụng Muse.").pack(anchor="w")
             self.button(self.body, "Cấu hình kết nối MCP", lambda: self.show_page("settings"))
@@ -993,6 +1040,53 @@ try {
             messagebox.showinfo("Tài khoản", str(exc))
             return
         self.start_card_job(spec, self.fetch_accounts, tools[0])
+
+    def build_accounts(self):
+        ttk.Label(self.body, text="Mỗi nickname mở một hồ sơ Edge riêng. Đăng nhập trên trang Muse.").pack(anchor="w")
+        toolbar = ttk.Frame(self.body)
+        toolbar.pack(fill="x", pady=8)
+        self.button(toolbar, "Tạo hồ sơ Muse", self.add_muse_profile, accent=True)
+        self.button(toolbar, "Mở đăng nhập Muse", self.open_muse_profile)
+        self.submit = self.button(toolbar, "Xem tài khoản MCP", self.read_accounts, side="right")
+        self.profile_list = ttk.Treeview(self.body, columns=("nickname",), show="headings", selectmode="browse")
+        self.profile_list.heading("nickname", text="Nickname")
+        self.profile_list.pack(fill="both", expand=True)
+        self.profile_list.bind("<Double-1>", lambda _: self.open_muse_profile())
+        self.refresh_muse_profiles()
+
+    def refresh_muse_profiles(self):
+        self.profile_list.delete(*self.profile_list.get_children())
+        try:
+            self.visible_profiles = {profile["id"]: profile for profile in self.muse_profiles.list()}
+        except (OSError, ValueError) as exc:
+            self.visible_profiles = {}
+            self.status.set(f"Không đọc được hồ sơ Muse: {exc}")
+        for profile_id, profile in self.visible_profiles.items():
+            self.profile_list.insert("", "end", iid=profile_id, values=(profile["name"],))
+
+    def add_muse_profile(self):
+        name = simpledialog.askstring("Tạo hồ sơ Muse", "Nhập nickname để nhận diện hồ sơ:", parent=self.root)
+        if name is None:
+            return
+        try:
+            profile = self.muse_profiles.add(name)
+            self.refresh_muse_profiles()
+            self.profile_list.selection_set(profile["id"])
+            self.status.set(f"Đã tạo hồ sơ {profile['name']}. Mở đăng nhập Muse để tiếp tục.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Tạo hồ sơ Muse", str(exc))
+
+    def open_muse_profile(self):
+        selection = self.profile_list.selection()
+        if not selection:
+            messagebox.showinfo("Đăng nhập Muse", "Tạo hoặc chọn một hồ sơ trước.")
+            return
+        profile = self.visible_profiles[selection[0]]
+        try:
+            self.muse_profiles.launch(profile)
+            self.status.set(f"Đã mở trang Muse cho {profile['name']}. Hoàn tất đăng nhập trong Edge.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Mở Muse", str(exc))
 
     def fetch_accounts(self, client, _spec, name):
         result = client.request("tools/call", {"name": name, "arguments": {}})
