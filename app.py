@@ -1,5 +1,6 @@
 import json
 import hashlib
+import base64
 import os
 import queue
 import re
@@ -13,7 +14,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
 
@@ -74,12 +75,17 @@ def install_update(release, target):
 
 class MuseClient:
     def __init__(self, config_path):
-        path = Path(config_path)
-        config = json.loads(path.read_text(encoding="utf-8-sig"))
-        servers = config.get("mcpServers", {})
-        server = servers.get("nhd-museai")
-        if server is None and len(servers) == 1:
-            server = next(iter(servers.values()))
+        if isinstance(config_path, tuple):
+            command, *args = config_path
+            path = Path(command)
+            server = {"command": command, "args": args}
+        else:
+            path = Path(config_path)
+            config = json.loads(path.read_text(encoding="utf-8-sig"))
+            servers = config.get("mcpServers", {})
+            server = servers.get("nhd-museai")
+            if server is None and len(servers) == 1:
+                server = next(iter(servers.values()))
         if not server or not server.get("command"):
             raise ValueError("Cấu hình cần một máy chủ MCP stdio có command.")
         self.inbox = queue.Queue()
@@ -167,66 +173,7 @@ def split_prompts(text):
     return [part.strip() for part in re.split(r"(?m)^\s*---\s*$", text) if part.strip()]
 
 
-class Studio:
-    def __init__(self, root):
-        self.root = root
-        self.events = queue.Queue()
-        self.tools = {}
-        self.connected_config = None
-        self.running = False
-        self.stop_requested = threading.Event()
-        root.title(f"QMG Muse Studio {VERSION}")
-        root.protocol("WM_DELETE_WINDOW", self.close_window)
-        root.geometry("1000x760")
-        root.minsize(760, 600)
-        panel = ttk.Frame(root, padding=20)
-        panel.pack(fill="both", expand=True)
-        panel.columnconfigure(1, weight=1)
-        panel.rowconfigure(5, weight=2)
-        panel.rowconfigure(8, weight=3)
-
-        ttk.Label(panel, text="QMG Muse Studio", font=("Segoe UI", 22, "bold")).grid(
-            row=0, columnspan=3, sticky="w", pady=(0, 12))
-        self.config = tk.StringVar()
-        self.tool = tk.StringVar()
-        self.prompt_field = tk.StringVar()
-        self.extra = tk.StringVar(value="{}")
-        ttk.Label(panel, text="Cấu hình MCP").grid(row=1, column=0, sticky="w")
-        ttk.Entry(panel, textvariable=self.config).grid(row=1, column=1, sticky="ew", padx=8)
-        ttk.Button(panel, text="Chọn JSON", command=self.pick_config).grid(row=1, column=2, sticky="ew")
-        ttk.Label(panel, text="Công cụ Muse").grid(row=2, column=0, sticky="w")
-        self.tool_box = ttk.Combobox(panel, textvariable=self.tool, state="readonly")
-        self.tool_box.grid(row=2, column=1, sticky="ew", padx=8)
-        self.tool_box.bind("<<ComboboxSelected>>", self.select_tool)
-        self.discover_button = ttk.Button(panel, text="Đọc công cụ MCP", command=self.discover)
-        self.discover_button.grid(row=2, column=2, sticky="ew")
-        ttk.Label(panel, text="Trường prompt").grid(row=3, column=0, sticky="w")
-        self.field_box = ttk.Combobox(panel, textvariable=self.prompt_field, state="readonly")
-        self.field_box.grid(row=3, column=1, sticky="ew", padx=8)
-        ttk.Label(panel, text="Tham số JSON").grid(row=4, column=0, sticky="w")
-        ttk.Entry(panel, textvariable=self.extra).grid(row=4, column=1, sticky="ew", padx=8)
-
-        prompt_panel = ttk.LabelFrame(panel, text="Prompt từng cảnh · dùng --- trên một dòng để tách cảnh")
-        prompt_panel.grid(row=5, columnspan=3, sticky="nsew", pady=10)
-        self.prompts = self.text_box(prompt_panel)
-        actions = ttk.Frame(panel)
-        actions.grid(row=6, columnspan=3, sticky="ew")
-        ttk.Button(actions, text="Mở dự án / TXT", command=self.load_project).pack(side="left")
-        ttk.Button(actions, text="Lưu dự án", command=self.save_project).pack(side="left", padx=6)
-        self.update_button = ttk.Button(actions, text="Update", command=self.check_update)
-        self.update_button.pack(side="left")
-        self.stop_button = ttk.Button(actions, text="Dừng sau cảnh này", command=self.stop_requested.set)
-        self.stop_button.pack(side="right", padx=(6, 0))
-        self.stop_button.state(["disabled"])
-        self.submit = ttk.Button(actions, text="Gửi hàng đợi sang Muse", command=self.submit_batch)
-        self.submit.pack(side="right")
-        self.status = tk.StringVar(value="Chưa đọc công cụ MCP")
-        ttk.Label(panel, textvariable=self.status).grid(row=7, columnspan=3, sticky="w", pady=8)
-        results_panel = ttk.LabelFrame(panel, text="Kết quả và phản hồi MCP")
-        results_panel.grid(row=8, columnspan=3, sticky="nsew")
-        self.results = self.text_box(results_panel, readonly=True)
-        self.root.after(80, self.poll)
-
+class StudioServices:
     @staticmethod
     def text_box(parent, readonly=False):
         widget = tk.Text(parent, wrap="word", height=6, font=("Segoe UI", 11), padx=10, pady=8)
@@ -237,35 +184,6 @@ class Studio:
         if readonly:
             widget.configure(state="disabled")
         return widget
-
-    def pick_config(self):
-        path = filedialog.askopenfilename(filetypes=[("Cấu hình JSON", "*.json")])
-        if path:
-            self.config.set(path)
-            self.set_tools([])
-
-    def discover(self):
-        if not self.config.get().strip():
-            messagebox.showerror("Cấu hình MCP", "Chọn tệp JSON chứa cấu hình máy chủ Muse.")
-            return
-        if messagebox.askyesno("Kết nối MCP", "Khởi động chương trình được chỉ định trong tệp cấu hình này?"):
-            self.set_tools([])
-            self.start(self.read_tools)
-
-    def start(self, action, *args):
-        if self.running:
-            return
-        self.set_busy(True)
-        self.status.set("Đang kết nối MCP…")
-        path = self.config.get().strip()
-        threading.Thread(target=self.worker, args=(path, action, args), daemon=True).start()
-
-    def set_busy(self, busy):
-        self.running = busy
-        for button in (self.submit, self.discover_button, self.update_button):
-            button.state(["disabled" if busy else "!disabled"])
-        if not busy:
-            self.stop_button.state(["disabled"])
 
     def close_window(self):
         if self.running:
@@ -324,130 +242,802 @@ class Studio:
         self.events.put(("tools", (path, entries)))
         self.events.put(("status", f"Đã đọc {len(entries)} công cụ MCP"))
 
-    def set_tools(self, entries):
-        self.connected_config = None
-        self.tools = {entry["name"]: entry for entry in entries}
-        self.tool_box.configure(values=list(self.tools))
-        self.tool.set("")
-        self.field_box.configure(values=[])
-        self.prompt_field.set("")
-
-    def select_tool(self, _event):
-        tool = self.tools[self.tool.get()]
-        fields = tool.get("inputSchema", {}).get("properties", {})
-        candidates = [name for name, schema in fields.items()
-                      if isinstance(schema, dict) and schema.get("type") in (None, "string")]
-        self.field_box.configure(values=candidates)
-        self.prompt_field.set("prompt" if "prompt" in candidates else "")
-        self.log(json.dumps(tool, ensure_ascii=False, indent=2))
-
-    def submit_batch(self):
-        name, field = self.tool.get(), self.prompt_field.get()
-        prompts = split_prompts(self.prompts.get("1.0", "end"))
-        try:
-            if self.config.get().strip() != self.connected_config:
-                raise ValueError("Đọc công cụ MCP từ cấu hình hiện tại trước khi gửi.")
-            if name not in self.tools or not field or not prompts:
-                raise ValueError("Chọn công cụ, trường prompt và nhập ít nhất một cảnh.")
-            arguments = json.loads(self.extra.get())
-            if not isinstance(arguments, dict) or field in arguments:
-                raise ValueError("Tham số JSON phải là một object và không chứa trường prompt đã chọn.")
-            required = self.tools[name].get("inputSchema", {}).get("required", [])
-            missing = [key for key in required if key != field and key not in arguments]
-            if missing:
-                raise ValueError("Thiếu tham số bắt buộc: " + ", ".join(missing))
-        except ValueError as exc:
-            messagebox.showerror("Chưa thể gửi", str(exc))
-            return
-        if messagebox.askyesno("Gửi tới Muse", f"Gửi {len(prompts)} cảnh tới công cụ {name}?"):
-            self.stop_requested.clear()
-            self.start(self.run_batch, name, field, arguments, prompts)
-            self.stop_button.state(["!disabled"])
-
-    def run_batch(self, client, _path, name, field, arguments, prompts):
-        for index, prompt in enumerate(prompts, 1):
-            if self.stop_requested.is_set():
-                self.events.put(("status", f"Đã dừng. Cảnh {index} trở đi chưa được gửi."))
-                return
-            label = f"Cảnh {index}/{len(prompts)}"
-            self.events.put(("status", f"Đang gửi {label.lower()}"))
-            try:
-                response = client.request("tools/call", {
-                    "name": name, "arguments": {**arguments, field: prompt},
-                })
-            except Exception as exc:
-                raise RuntimeError(f"{label}: {exc}") from exc
-            self.events.put(("log", f"{label}\n" + json.dumps(response, ensure_ascii=False, indent=2)))
-            if response.get("isError"):
-                self.events.put(("status", f"{label} báo lỗi. Các cảnh sau chưa được gửi."))
-                return
-        self.events.put(("status", f"MCP đã phản hồi cho {len(prompts)} cảnh"))
-
-    def poll(self):
-        while not self.events.empty():
-            event, value = self.events.get_nowait()
-            if event == "log":
-                self.log(value)
-            elif event == "status":
-                self.status.set(value)
-            elif event == "tools":
-                path, entries = value
-                self.set_tools(entries)
-                self.connected_config = path
-            elif event == "idle":
-                self.set_busy(False)
-            elif event == "release":
-                self.handle_release(value)
-            elif event == "installed":
-                self.set_busy(False)
-                self.status.set(f"Đã cài {value}. Đóng và mở lại để dùng bản mới.")
-                self.update_button.state(["disabled"])
-                messagebox.showinfo("Đã cập nhật", f"Đã cài {value}. Lưu dự án rồi mở lại ứng dụng.")
-            elif event == "update_error":
-                self.set_busy(False)
-                self.status.set("Cập nhật chưa hoàn tất")
-                messagebox.showerror("Cập nhật GitHub", value)
-        self.root.after(80, self.poll)
-
     def log(self, text):
         self.results.configure(state="normal")
         self.results.insert("end", text + "\n\n")
         self.results.see("end")
         self.results.configure(state="disabled")
 
-    def load_project(self):
-        filename = filedialog.askopenfilename(filetypes=[("Dự án hoặc danh sách prompt", "*.json *.txt")])
-        if not filename:
+
+PAGES = {
+    "text": "Văn bản → Video", "image": "Ảnh → Video",
+    "character": "Video đồng nhất", "still": "Ảnh theo kịch bản",
+    "workflow": "Workflow", "youtube": "Kịch bản YouTube",
+    "voice": "Voice Studio", "accounts": "Tài khoản", "proxy": "Quản lý Proxy",
+    "upscale": "Upscale", "settings": "Cài đặt",
+}
+CARD_MODES = ("text", "image", "character", "still", "youtube", "voice")
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
+
+
+def new_card(mode, prompt="", files=()):
+    return {"mode": mode, "prompt": prompt, "files": list(files), "result": None, "state": "Chờ tạo"}
+
+
+def write_project(path, data):
+    replace_source(Path(path), json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
+
+
+def available_fields(tool, schema_type):
+    return [key for key, schema in tool.get("inputSchema", {}).get("properties", {}).items()
+            if isinstance(schema, dict) and schema.get("type") in (None, schema_type)]
+
+
+def card_arguments(card, binding, tool, options):
+    name, prompt_key, file_key, ratio_key, count_key, extra = binding
+    props = tool.get("inputSchema", {}).get("properties", {})
+    arguments = json.loads(extra)
+    if not isinstance(arguments, dict):
+        raise ValueError("Tham số bổ sung phải là JSON object.")
+    for key in (prompt_key, file_key, ratio_key, count_key):
+        if key and key not in props:
+            raise ValueError(f"Máy chủ không công bố trường {key}. Kiểm tra ánh xạ MCP.")
+    keys = [key for key in (prompt_key, file_key, ratio_key, count_key) if key]
+    if not prompt_key or len(keys) != len(set(keys)) or any(key in arguments for key in keys):
+        raise ValueError("Chọn trường prompt và ánh xạ từng tham số một lần.")
+    if card["mode"] == "image" and len(card["files"]) != 1:
+        raise ValueError("Card Ảnh → Video cần đúng một ảnh nguồn.")
+    if card["files"] and not file_key:
+        raise ValueError("Chưa ánh xạ trường ảnh tham chiếu trong Cài đặt.")
+    prefix, ratio, count = options
+    arguments[prompt_key] = " ".join(part for part in (prefix.strip(), card["prompt"].strip()) if part)
+    if file_key and card["files"]:
+        if any(not Path(path).is_file() for path in card["files"]):
+            raise ValueError("Ít nhất một ảnh tham chiếu không còn tồn tại.")
+        files = card["files"]
+        if props.get(file_key, {}).get("type") == "string":
+            if len(files) != 1:
+                raise ValueError("Công cụ này chỉ nhận một ảnh tham chiếu.")
+            files = files[0]
+        arguments[file_key] = files
+    if ratio_key:
+        arguments[ratio_key] = ratio
+    if count_key:
+        arguments[count_key] = count
+    required = tool.get("inputSchema", {}).get("required", [])
+    missing = [key for key in required if key not in arguments]
+    if missing:
+        raise ValueError("Thiếu tham số MCP: " + ", ".join(missing))
+    return name, arguments
+
+
+class CardStudio(StudioServices):
+    def __init__(self, root):
+        self.root = root
+        self.events = queue.Queue()
+        self.tools = {}
+        self.connected_config = None
+        self.running = False
+        self.update_installed = False
+        self.stop_requested = threading.Event()
+        self.config = tk.StringVar()
+        self.exe = tk.StringVar()
+        default_exe = Path(r"D:\Codex\Muse\NHDMuseAI-v2.0.1.exe")
+        if default_exe.is_file():
+            self.exe.set(str(default_exe))
+        self.status = tk.StringVar(value="Chưa kết nối Muse")
+        self.prefix = tk.StringVar()
+        self.ratio = tk.StringVar(value="9:16")
+        self.count = tk.IntVar(value=1)
+        self.mapping_mode = tk.StringVar(value="text")
+        self.bindings = {}
+        self.mapping = [tk.StringVar() for _ in range(5)] + [tk.StringVar(value="{}")]
+        self.binding_boxes = []
+        self.references = []
+        self.video_sources = []
+        self.resolution = tk.StringVar(value="1080p")
+        self.speech_rate = tk.IntVar(value=0)
+        self.ffmpeg = tk.StringVar(value=r"D:\Codex\Muse\ffmpeg\bin\ffmpeg.exe")
+        self.page = "text"
+        self.boards = {mode: [new_card(mode)] for mode in CARD_MODES}
+        self.boards["youtube"].append(new_card("youtube"))
+        self.boards["workflow"] = []
+        self.card_widgets = []
+
+        root.title(f"QMG Muse Studio {VERSION}")
+        root.geometry("1270x820")
+        root.minsize(950, 640)
+        root.configure(bg="#e9eeec")
+        root.protocol("WM_DELETE_WINDOW", self.close_window)
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("TButton", padding=(10, 6), font=("Segoe UI", 9))
+        style.configure("Accent.TButton", background="#126653", foreground="#ffffff")
+        style.map("Accent.TButton", background=[("active", "#207d66"), ("disabled", "#a4b4ac")])
+        style.configure("Card.TFrame", background="#ffffff")
+        style.configure("Card.TLabel", background="#ffffff", foreground="#172c26")
+        style.configure("Title.TLabel", font=("Segoe UI", 22, "bold"), foreground="#192f28")
+        style.configure("TFrame", background="#e9eeec")
+        style.configure("TLabel", background="#e9eeec", foreground="#192f28")
+
+        side = tk.Frame(root, width=204, bg="#142d27")
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Label(side, text="QMG\nMuse Studio", justify="left", anchor="w", padx=19, pady=16,
+                 bg="#142d27", fg="#ffffff", font=("Segoe UI", 17, "bold")).pack(fill="x")
+        self.nav = {}
+        for heading, pages in [
+            ("SẢN XUẤT", ("text", "image", "character", "still", "workflow")),
+            ("CÔNG CỤ", ("youtube", "voice", "upscale")),
+            ("KẾT NỐI", ("accounts", "proxy", "settings")),
+        ]:
+            tk.Label(side, text=heading, anchor="w", padx=19, pady=6, bg="#142d27",
+                     fg="#a6cbc0", font=("Segoe UI", 8, "bold")).pack(fill="x", pady=(8, 0))
+            for page in pages:
+                button = tk.Button(side, text=PAGES[page], anchor="w", padx=19, pady=6,
+                                   relief="flat", bd=0, bg="#142d27", fg="white",
+                                   activebackground="#285349", activeforeground="white",
+                                   command=lambda key=page: self.show_page(key))
+                button.pack(fill="x", padx=5)
+                self.nav[page] = button
+        self.update_button = ttk.Button(side, text="Update qua GitHub", command=self.check_update)
+        self.update_button.pack(side="bottom", fill="x", padx=12, pady=14)
+
+        main = ttk.Frame(root, padding=(24, 14))
+        main.pack(side="right", fill="both", expand=True)
+        ttk.Label(main, textvariable=self.status).pack(side="bottom", fill="x", pady=(5, 0))
+        logs = ttk.Frame(main)
+        logs.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(logs, text="Nhật ký ▾", command=self.toggle_logs).pack(side="left")
+        ttk.Button(logs, text="Xuất TXT", command=self.export_log).pack(side="right")
+        ttk.Button(logs, text="Xóa log", command=self.clear_log).pack(side="right", padx=6)
+        self.log_panel = ttk.Frame(main)
+        self.results = self.text_box(self.log_panel, readonly=True)
+        self.body = ttk.Frame(main)
+        self.body.pack(fill="both", expand=True)
+        self.show_page("text")
+        self.root.after(80, self.poll)
+
+    def button(self, parent, label, command, accent=False, side="left"):
+        widget = ttk.Button(parent, text=label, command=command,
+                            style="Accent.TButton" if accent else "TButton")
+        widget.pack(side=side, padx=(0, 6), pady=3)
+        return widget
+
+    def show_page(self, page):
+        self.sync_cards()
+        self.page = page
+        for key, button in self.nav.items():
+            button.configure(bg="#276351" if key == page else "#142d27")
+        for child in self.body.winfo_children():
+            child.destroy()
+        self.submit = self.discover_button = self.stop_button = None
+        ttk.Label(self.body, text=PAGES[page], style="Title.TLabel").pack(anchor="w", pady=(0, 9))
+        if page in self.boards:
+            self.build_board()
+        elif page == "settings":
+            self.build_settings()
+        elif page == "upscale":
+            self.build_upscale()
+        elif page == "accounts":
+            ttk.Label(self.body, text="Xem trạng thái qua công cụ chỉ đọc do Muse công bố.").pack(anchor="w")
+            self.submit = self.button(self.body, "Kiểm tra tài khoản", self.read_accounts, accent=True)
+        else:
+            ttk.Label(self.body, text="Proxy tùy chọn do người dùng cấu hình trong ứng dụng Muse.").pack(anchor="w")
+            self.button(self.body, "Cấu hình kết nối MCP", lambda: self.show_page("settings"))
+        self.set_busy(self.running)
+
+    def build_board(self):
+        toolbar = ttk.Frame(self.body)
+        toolbar.pack(fill="x")
+        self.submit = self.button(toolbar, "Chạy tất cả", lambda: self.submit_cards(), accent=True)
+        self.stop_button = self.button(toolbar, "Dừng sau tác vụ", self.stop_requested.set)
+        self.button(toolbar, "Nhập prompt", self.import_prompts)
+        self.button(toolbar, "Thêm card", self.add_card)
+        if self.page == "image":
+            self.button(toolbar, "Thêm thư mục ảnh", self.import_images)
+        if self.page in ("character", "still"):
+            self.button(toolbar, "Kho ảnh tham chiếu", self.edit_library)
+        self.button(toolbar, "Mở dự án", self.load_project, side="right")
+        self.button(toolbar, "Lưu dự án", self.save_project, side="right")
+        options = ttk.Frame(self.body)
+        options.pack(fill="x", pady=(7, 10))
+        if self.page in ("text", "image", "character", "still", "workflow"):
+            ttk.Label(options, text="Tỷ lệ").pack(side="left")
+            ttk.Combobox(options, textvariable=self.ratio, values=("9:16", "16:9", "1:1", "4:5"),
+                         width=6, state="readonly").pack(side="left", padx=(5, 12))
+            ttk.Label(options, text="Số đầu ra").pack(side="left")
+            ttk.Combobox(options, textvariable=self.count, values=(1, 2, 3, 4), width=4,
+                         state="readonly").pack(side="left", padx=(5, 12))
+            ttk.Label(options, text="Tiền tố").pack(side="left")
+            ttk.Entry(options, textvariable=self.prefix).pack(side="left", fill="x", expand=True, padx=6)
+        self.button(options, "Xóa card", self.clear_board, side="right")
+        if self.page == "workflow":
+            self.flow_type = tk.StringVar(value=PAGES["text"])
+            ttk.Combobox(options, textvariable=self.flow_type, values=[PAGES[k] for k in CARD_MODES],
+                         width=20, state="readonly").pack(side="right")
+        if self.page == "voice":
+            self.button(options, "Xuất WAV bằng giọng Windows", self.export_voice, accent=True)
+            ttk.Label(options, text="Tốc độ").pack(side="left", padx=(8, 3))
+            ttk.Spinbox(options, from_=-10, to=10, textvariable=self.speech_rate, width=5).pack(side="left")
+
+        pane = ttk.Frame(self.body)
+        pane.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(pane, bg="#dfe8e3", highlightthickness=0)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(pane, command=self.canvas.yview)
+        scroll.pack(side="right", fill="y")
+        self.canvas.configure(yscrollcommand=scroll.set)
+        self.card_grid = ttk.Frame(self.canvas, padding=10)
+        self.canvas_window = self.canvas.create_window(0, 0, anchor="nw", window=self.card_grid)
+        self.card_grid.bind("<Configure>", lambda _: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", self.fit_cards)
+        self.canvas.bind("<MouseWheel>", lambda event: self.canvas.yview_scroll(-int(event.delta / 120), "units"))
+        self.render_cards()
+
+    def fit_cards(self, event):
+        self.layout_cards(event.width)
+
+    def layout_cards(self, width):
+        self.canvas.itemconfigure(self.canvas_window, width=width)
+        columns = max(1, width // 310)
+        for index, (_, _, frame, _, _) in enumerate(self.card_widgets):
+            frame.grid_configure(row=index // columns, column=index % columns)
+        for column in range(max(columns, self.card_grid.grid_size()[0])):
+            self.card_grid.columnconfigure(column, weight=int(column < columns), uniform="cards")
+
+    def render_cards(self):
+        for child in self.card_grid.winfo_children():
+            child.destroy()
+        self.card_widgets = []
+        for index, card in enumerate(self.boards[self.page]):
+            frame = ttk.Frame(self.card_grid, style="Card.TFrame", padding=13)
+            frame.grid(row=index, column=0, sticky="nsew", padx=5, pady=5)
+            ttk.Label(frame, text=f"{index + 1:02d}   {PAGES[card['mode']]}",
+                      style="Card.TLabel", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+            if card["mode"] in ("image", "character", "still"):
+                self.button_row(frame, [
+                    (f"Ảnh nguồn ({len(card['files'])})", lambda c=card: self.attach(c)),
+                    ("Từ kho", lambda c=card: self.attach_from_library(c)),
+                ])
+            ttk.Label(frame, text="URL và yêu cầu" if card["mode"] == "youtube" else
+                      "Văn bản đọc" if card["mode"] == "voice" else "Prompt", style="Card.TLabel").pack(
+                          anchor="w", pady=(7, 3))
+            editor = tk.Text(frame, width=26, height=5, wrap="word", font=("Segoe UI", 10),
+                             bg="#f5f8f6", fg="#142d27", relief="flat", padx=8, pady=7)
+            editor.pack(fill="x")
+            editor.insert("1.0", card["prompt"])
+            output = tk.Label(frame, text="ĐẦU RA\n" + card["state"], bg="#dfede8", fg="#174c3c",
+                              font=("Segoe UI", 10, "bold"), justify="center", height=4, wraplength=240)
+            output.pack(fill="x", pady=(10, 0))
+            actions = ttk.Frame(frame, style="Card.TFrame")
+            actions.pack(fill="x", pady=(5, 0))
+            self.button(actions, "Tạo", lambda c=card: self.submit_cards(c), accent=True)
+            self.button(actions, "Kết quả", lambda c=card: self.show_result(c))
+            self.button_row(frame, [
+                ("↑", lambda c=card: self.edit_card(c, -1)), ("↓", lambda c=card: self.edit_card(c, 1)),
+                ("Nhân đôi", lambda c=card: self.edit_card(c, "copy")), ("Xóa", lambda c=card: self.edit_card(c, "delete")),
+            ])
+            self.card_widgets.append((card, editor, frame, output, index))
+        self.layout_cards(self.canvas.winfo_width())
+
+    def button_row(self, parent, actions):
+        row = ttk.Frame(parent, style="Card.TFrame")
+        row.pack(fill="x", pady=(5, 0))
+        for label, callback in actions:
+            self.button(row, label, callback)
+
+    def sync_cards(self):
+        for card, editor, _, _, _ in self.card_widgets:
+            if editor.winfo_exists():
+                card["prompt"] = editor.get("1.0", "end-1c")
+        self.card_widgets = []
+
+    def sync_and_render(self, change):
+        if self.running:
             return
-        try:
-            path = Path(filename)
-            content = path.read_text(encoding="utf-8-sig")
-            if path.suffix.lower() == ".json":
-                project = json.loads(content)
-                if not isinstance(project, dict) or project.get("format") != "qmg-muse-studio-1":
-                    raise ValueError("Định dạng dự án này chưa được hỗ trợ.")
-                content = project["prompts"]
-                if not isinstance(content, str):
-                    raise ValueError("Dữ liệu prompt trong dự án không hợp lệ.")
-            self.prompts.delete("1.0", "end")
-            self.prompts.insert("1.0", content)
-        except (OSError, ValueError, KeyError) as exc:
-            messagebox.showerror("Không mở được dự án", str(exc))
+        self.sync_cards()
+        change()
+        self.render_cards()
+
+    def active_mode(self):
+        if self.page == "workflow":
+            return next(key for key in CARD_MODES if PAGES[key] == self.flow_type.get())
+        return self.page
+
+    def add_card(self):
+        self.sync_and_render(lambda: self.boards[self.page].append(new_card(self.active_mode())))
+
+    def edit_card(self, card, move):
+        def edit():
+            board = self.boards[self.page]
+            index = next(i for i, entry in enumerate(board) if entry is card)
+            if move == "delete":
+                board.pop(index)
+            elif move == "copy":
+                board.insert(index + 1, new_card(card["mode"], card["prompt"], card["files"]))
+            elif 0 <= index + move < len(board):
+                board.insert(index + move, board.pop(index))
+        self.sync_and_render(edit)
+
+    def clear_board(self):
+        if not self.running and messagebox.askyesno("Xóa card", "Xóa toàn bộ card trên màn này?"):
+            self.sync_and_render(self.boards[self.page].clear)
+
+    def import_prompts(self):
+        path = filedialog.askopenfilename(filetypes=[("Prompt UTF-8", "*.txt")])
+        if path:
+            try:
+                prompts = split_prompts(Path(path).read_text(encoding="utf-8-sig"))
+                self.sync_and_render(lambda: self.boards[self.page].extend(
+                    new_card(self.active_mode(), prompt) for prompt in prompts))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Nhập prompt", str(exc))
+
+    def import_images(self):
+        folder = filedialog.askdirectory()
+        if folder:
+            try:
+                files = sorted(p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
+                self.sync_and_render(lambda: self.boards[self.page].extend(
+                    new_card("image", files=[str(path)]) for path in files))
+            except OSError as exc:
+                messagebox.showerror("Nhập ảnh", str(exc))
+
+    def attach(self, card):
+        files = filedialog.askopenfilenames(filetypes=[("Ảnh", "*.png *.jpg *.jpeg *.webp *.bmp")])
+        if files:
+            self.apply_references(card, files)
+
+    def apply_references(self, card, files):
+        limit = 1 if card["mode"] == "image" else 10
+        if len(files) > limit:
+            messagebox.showerror("Ảnh nguồn", f"Card này nhận tối đa {limit} ảnh.")
+            return
+        self.sync_and_render(lambda: card.update(files=list(files)))
+
+    def edit_library(self):
+        files = filedialog.askopenfilenames(filetypes=[("Ảnh tham chiếu", "*.png *.jpg *.jpeg *.webp *.bmp")])
+        if files and not self.running:
+            self.references = list(dict.fromkeys([*self.references, *files]))
+            self.status.set(f"Kho dự án có {len(self.references)} ảnh tham chiếu")
+
+    def attach_from_library(self, card):
+        if not self.references:
+            self.edit_library()
+        if not self.references:
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Kho ảnh tham chiếu")
+        choices = tk.Listbox(dialog, selectmode="browse" if card["mode"] == "image" else "extended",
+                             width=65, height=12)
+        choices.pack(fill="both", expand=True, padx=12, pady=12)
+        for path in self.references:
+            choices.insert("end", f"{Path(path).name}  |  {Path(path).parent}")
+        def use():
+            files = [self.references[index] for index in choices.curselection()]
+            if files:
+                self.apply_references(card, files)
+                dialog.destroy()
+        self.button(dialog, "Dùng ảnh đã chọn", use, accent=True)
 
     def save_project(self):
-        filename = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("Dự án JSON", "*.json")])
+        filename = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("Dự án QMG", "*.json")])
         if not filename:
             return
         try:
-            Path(filename).write_text(json.dumps({
-                "format": "qmg-muse-studio-1",
-                "prompts": self.prompts.get("1.0", "end-1c"),
-            }, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError as exc:
-            messagebox.showerror("Không lưu được dự án", str(exc))
+            for card, editor, *_ in self.card_widgets:
+                card["prompt"] = editor.get("1.0", "end-1c")
+            boards = {key: [new_card(c["mode"], c["prompt"], c["files"]) for c in board]
+                      for key, board in self.boards.items()}
+            write_project(filename, {"format": "qmg-muse-studio-2", "boards": boards,
+                                     "prefix": self.prefix.get(), "ratio": self.ratio.get(),
+                                     "count": self.count.get(), "references": self.references})
+            self.status.set(f"Đã lưu {Path(filename).name}")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Lưu dự án", str(exc))
+
+    def load_project(self):
+        if self.running:
+            return
+        filename = filedialog.askopenfilename(filetypes=[("Dự án QMG", "*.json")])
+        if not filename:
+            return
+        try:
+            project = json.loads(Path(filename).read_text(encoding="utf-8-sig"))
+            marker = project["format"]
+            if marker == "qmg-muse-studio-1":
+                boards = {"text": [new_card("text", prompt) for prompt in split_prompts(project["prompts"])]}
+            elif marker == "qmg-muse-studio-2":
+                boards = {}
+                for page in self.boards:
+                    cards = project["boards"].get(page, [])
+                    boards[page] = [new_card(c["mode"], c["prompt"], c["files"]) for c in cards
+                                    if c["mode"] in CARD_MODES and isinstance(c["prompt"], str)
+                                    and isinstance(c["files"], list) and all(isinstance(p, str) for p in c["files"])]
+            else:
+                raise ValueError("Chưa hỗ trợ định dạng dự án này.")
+            self.sync_cards()
+            self.boards.update(boards)
+            self.prefix.set(project.get("prefix", ""))
+            self.ratio.set(project.get("ratio", "9:16"))
+            self.count.set(int(project.get("count", 1)))
+            self.references = project.get("references", [])
+            self.show_page("text" if marker == "qmg-muse-studio-1" else self.page)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            messagebox.showerror("Mở dự án", str(exc))
+
+    def build_settings(self):
+        for label, variable, chooser in (
+            ("NHD MuseAI EXE", self.exe, lambda: self.pick_path(self.exe, "*.exe")),
+            ("Hoặc cấu hình MCP JSON", self.config, lambda: self.pick_path(self.config, "*.json")),
+        ):
+            row = ttk.Frame(self.body)
+            row.pack(fill="x", pady=4)
+            ttk.Label(row, text=label, width=24).pack(side="left")
+            ttk.Entry(row, textvariable=variable).pack(side="left", fill="x", expand=True, padx=7)
+            self.button(row, "Chọn tệp", chooser)
+        self.discover_button = self.button(self.body, "Đọc công cụ MCP", self.discover, accent=True)
+        form = ttk.LabelFrame(self.body, text="Ánh xạ tham số theo từng màn", padding=10)
+        form.pack(fill="x", pady=10)
+        mode_box = ttk.Combobox(form, textvariable=self.mapping_mode, values=CARD_MODES, state="readonly")
+        mode_box.pack(fill="x")
+        mode_box.bind("<<ComboboxSelected>>", lambda _: self.load_binding())
+        self.binding_boxes = []
+        for index, (label, variable) in enumerate(zip(
+            ("Tên công cụ", "Prompt", "Ảnh", "Tỷ lệ", "Số đầu ra", "Tham số bổ sung (JSON)"), self.mapping,
+        )):
+            row = ttk.Frame(form)
+            row.pack(fill="x", pady=4)
+            ttk.Label(row, text=label, width=24).pack(side="left")
+            if index < 5:
+                box = ttk.Combobox(row, textvariable=variable, state="readonly")
+                box.pack(fill="x")
+                self.binding_boxes.append(box)
+                if index == 0:
+                    box.bind("<<ComboboxSelected>>", lambda _: self.refresh_binding_fields())
+            else:
+                ttk.Entry(row, textvariable=variable).pack(fill="x")
+        self.button(form, "Lưu ánh xạ cho màn này", self.save_binding, accent=True)
+        self.load_binding()
+
+    def pick_path(self, variable, extension):
+        if not self.running:
+            path = filedialog.askopenfilename(filetypes=[("Tệp", extension)])
+            if path:
+                variable.set(path)
+
+    def spec(self):
+        if self.config.get().strip():
+            return self.config.get().strip()
+        exe = Path(self.exe.get().strip())
+        if not exe.is_file():
+            raise ValueError("Chọn file NHD MuseAI EXE hoặc cấu hình MCP JSON trong Cài đặt.")
+        return (str(exe.resolve()), "--mcp")
+
+    def discover(self):
+        try:
+            spec = self.spec()
+        except ValueError as exc:
+            messagebox.showerror("Kết nối Muse", str(exc))
+            return
+        if messagebox.askyesno("Kết nối Muse", "Khởi động máy chủ MCP từ đường dẫn đã chọn?"):
+            self.start_card_job(spec, self.read_tools)
+
+    def start_card_job(self, spec, action, *args):
+        if self.running:
+            return
+        self.stop_requested.clear()
+        self.set_busy(True)
+        self.status.set("Đang kết nối Muse…")
+        threading.Thread(target=self.worker, args=(spec, action, args), daemon=True).start()
+
+    def set_tools(self, entries):
+        self.tools = {entry["name"]: entry for entry in entries}
+        self.refresh_binding_fields()
+
+    def load_binding(self):
+        for variable, value in zip(self.mapping, self.bindings.get(self.mapping_mode.get(), ("", "", "", "", "", "{}"))):
+            variable.set(value)
+        self.refresh_binding_fields()
+
+    def refresh_binding_fields(self):
+        if self.page != "settings" or not self.binding_boxes:
+            return
+        self.binding_boxes[0].configure(values=list(self.tools))
+        tool = self.tools.get(self.mapping[0].get(), {})
+        props = tool.get("inputSchema", {}).get("properties", {})
+        fields = (
+            available_fields(tool, "string"),
+            [key for key in props if key in available_fields(tool, "string") or key in available_fields(tool, "array")],
+            available_fields(tool, "string"), available_fields(tool, "integer"),
+        )
+        for box, values in zip(self.binding_boxes[1:], fields):
+            box.configure(values=["", *values])
+
+    def save_binding(self):
+        values = tuple(variable.get() for variable in self.mapping)
+        try:
+            if not isinstance(json.loads(values[-1]), dict) or values[0] not in self.tools or not values[1]:
+                raise ValueError("Chọn công cụ, trường prompt và nhập tham số bổ sung dạng JSON object.")
+            self.bindings[self.mapping_mode.get()] = values
+            self.status.set(f"Đã lưu ánh xạ phiên này cho {PAGES[self.mapping_mode.get()]}")
+        except ValueError as exc:
+            messagebox.showerror("Ánh xạ Muse", str(exc))
+
+    def submit_cards(self, selected=None):
+        if self.running:
+            return
+        for card, editor, *_ in self.card_widgets:
+            card["prompt"] = editor.get("1.0", "end-1c")
+        try:
+            spec = self.spec()
+            if self.connected_config != spec:
+                raise ValueError("Đọc công cụ MCP trong Cài đặt trước khi tạo.")
+            cards = [selected] if selected else list(self.boards[self.page])
+            jobs = []
+            for c in cards:
+                if not c["prompt"].strip() and not c["files"]:
+                    continue
+                binding = self.bindings.get(c["mode"])
+                if not binding or binding[0] not in self.tools:
+                    raise ValueError(f"Chưa ánh xạ công cụ cho {PAGES[c['mode']]} trong Cài đặt.")
+                options = (self.prefix.get() if c["mode"] not in ("voice", "youtube") else "",
+                           self.ratio.get(), self.count.get())
+                name, arguments = card_arguments(c, binding, self.tools[binding[0]], options)
+                jobs.append((c, name, arguments))
+            if not jobs:
+                raise ValueError("Thêm nội dung vào ít nhất một card.")
+        except ValueError as exc:
+            messagebox.showerror("Chưa thể tạo", str(exc))
+            return
+        if messagebox.askyesno("Gửi tới Muse", f"Gửi {len(jobs)} card theo thứ tự đang hiển thị?"):
+            self.start_card_job(spec, self.send_cards, jobs)
+
+    def send_cards(self, client, _spec, jobs):
+        for index, (card, name, args) in enumerate(jobs, 1):
+            if self.stop_requested.is_set():
+                self.events.put(("status", f"Đã dừng. {len(jobs) - index + 1} card chưa gửi."))
+                return
+            self.events.put(("card", (card, "Đang gửi", None)))
+            try:
+                response = client.request("tools/call", {"name": name, "arguments": args})
+            except Exception as exc:
+                self.events.put(("card", (card, "Chưa xác định kết quả", None)))
+                raise RuntimeError(f"Card {index}: {exc}") from exc
+            failed = response.get("isError")
+            self.events.put(("card", (card, "Muse báo lỗi" if failed else "Muse đã phản hồi", response)))
+            self.events.put(("log", f"Card {index}: {name} · {'Lỗi' if failed else 'Đã phản hồi'}"))
+            if failed:
+                self.events.put(("status", "Đã dừng hàng đợi tại card báo lỗi"))
+                return
+        self.events.put(("status", f"Đã nhận phản hồi cho {len(jobs)} card"))
+
+    def show_result(self, card):
+        if card["result"] is None:
+            messagebox.showinfo("Đầu ra", card["state"])
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Phản hồi Muse")
+        dialog.geometry("720x460")
+        content = json.dumps(card["result"], ensure_ascii=False, indent=2)
+        self.button(dialog, "Lưu phản hồi JSON", lambda: self.save_response(card["result"]))
+        area = ttk.Frame(dialog)
+        area.pack(fill="both", expand=True)
+        text = self.text_box(area)
+        text.insert("1.0", content)
+        text.configure(state="disabled")
+
+    def save_response(self, response):
+        filename = filedialog.asksaveasfilename(defaultextension=".json")
+        if filename:
+            try:
+                write_project(filename, response)
+            except OSError as exc:
+                messagebox.showerror("Lưu phản hồi", str(exc))
+
+    def export_voice(self):
+        if self.running:
+            return
+        text = "\n\n".join(editor.get("1.0", "end-1c").strip()
+                           for _, editor, *_ in self.card_widgets).strip()
+        if not text:
+            messagebox.showinfo("Voice Studio", "Nhập lời đọc vào ít nhất một card.")
+            return
+        try:
+            rate = self.speech_rate.get()
+            if not -10 <= rate <= 10:
+                raise ValueError("Tốc độ phải từ -10 đến 10.")
+        except (ValueError, tk.TclError) as exc:
+            messagebox.showerror("Tốc độ đọc", str(exc))
+            return
+        filename = filedialog.asksaveasfilename(defaultextension=".wav", filetypes=[("Âm thanh WAV", "*.wav")])
+        if filename:
+            self.set_busy(True)
+            self.status.set("Đang đọc bằng giọng mặc định của Windows…")
+            threading.Thread(target=self.synthesize_voice, args=(text, rate, Path(filename)), daemon=True).start()
+
+    def synthesize_voice(self, text, rate, target):
+        script = """
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$reader = [System.Speech.Synthesis.SpeechSynthesizer]::new()
+try {
+    $reader.Rate = [int]$env:QMG_TTS_RATE
+    $reader.SetOutputToWaveFile($env:QMG_TTS_WAVE)
+    $reader.Speak([IO.File]::ReadAllText($env:QMG_TTS_TEXT, [Text.Encoding]::UTF8))
+} finally {
+    $reader.Dispose()
+}
+"""
+        try:
+            with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+                source, output = Path(folder) / "speech.txt", Path(folder) / "speech.wav"
+                source.write_text(text, encoding="utf-8")
+                command = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+                result = subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+                    env={**os.environ, "QMG_TTS_RATE": str(rate), "QMG_TTS_TEXT": str(source),
+                         "QMG_TTS_WAVE": str(output)}, capture_output=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=240,
+                )
+                if result.returncode or not output.is_file():
+                    raise RuntimeError("Windows không tạo được WAV. Kiểm tra giọng nói đã cài trên máy.")
+                os.replace(output, target)
+            self.events.put(("status", f"Đã lưu {target.name}"))
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            self.events.put(("log", str(exc)))
+            self.events.put(("status", "Không xuất được giọng Windows"))
+        finally:
+            self.events.put(("idle", None))
+
+    def read_accounts(self):
+        try:
+            spec = self.spec()
+            names = ("list_accounts", "get_accounts", "list_muse_accounts")
+            tools = [name for name in names if name in self.tools and
+                     not self.tools[name].get("inputSchema", {}).get("required")]
+            if self.connected_config != spec or not tools:
+                raise ValueError("Máy chủ chưa công bố công cụ danh sách tài khoản tương thích.")
+        except ValueError as exc:
+            messagebox.showinfo("Tài khoản", str(exc))
+            return
+        self.start_card_job(spec, self.fetch_accounts, tools[0])
+
+    def fetch_accounts(self, client, _spec, name):
+        result = client.request("tools/call", {"name": name, "arguments": {}})
+        self.events.put(("account_result", result))
+
+    def build_upscale(self):
+        row = ttk.Frame(self.body)
+        row.pack(fill="x")
+        self.button(row, "Chọn thư mục video", self.pick_video_folder)
+        self.button(row, "Chọn FFmpeg", lambda: self.pick_path(self.ffmpeg, "*.exe"))
+        ttk.Combobox(row, textvariable=self.resolution, values=("1080p", "2K", "4K"), state="readonly",
+                     width=8).pack(side="left", padx=5)
+        self.submit = self.button(row, "Bắt đầu upscale", self.start_upscale, accent=True)
+        self.video_list = tk.Listbox(self.body, height=12)
+        self.video_list.pack(fill="both", expand=True, pady=10)
+        for source in self.video_sources:
+            self.video_list.insert("end", source.name)
+
+    def pick_video_folder(self):
+        folder = filedialog.askdirectory()
+        if folder and not self.running:
+            try:
+                self.video_sources = sorted(p for p in Path(folder).iterdir()
+                                            if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES)
+                self.show_page("upscale")
+            except OSError as exc:
+                messagebox.showerror("Thư mục video", str(exc))
+
+    def start_upscale(self):
+        if self.running:
+            return
+        ffmpeg = Path(self.ffmpeg.get())
+        if not ffmpeg.is_file() or not self.video_sources:
+            messagebox.showinfo("Upscale", "Chọn FFmpeg và thư mục có video trước.")
+            return
+        output = filedialog.askdirectory(title="Thư mục lưu video")
+        if output:
+            dimension = {"1080p": 1080, "2K": 1440, "4K": 2160}[self.resolution.get()]
+            self.set_busy(True)
+            threading.Thread(target=self.upscale, args=(ffmpeg, list(self.video_sources),
+                                                        Path(output), dimension), daemon=True).start()
+
+    def upscale(self, ffmpeg, sources, output, size):
+        try:
+            for source in sources:
+                self.events.put(("status", f"Đang upscale {source.name}"))
+                destination = output / f"{source.stem}_{source.suffix[1:]}_{size}.mp4"
+                if destination.exists():
+                    self.events.put(("log", f"Bỏ qua tệp đã có: {destination.name}"))
+                    continue
+                with tempfile.TemporaryDirectory(dir=output) as stage:
+                    encoded = Path(stage) / "video.mp4"
+                    result = subprocess.run([
+                        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
+                        "-i", str(source), "-vf",
+                        f"scale=w='if(gte(iw,ih),-2,{size})':h='if(gte(iw,ih),{size},-2)':flags=lanczos",
+                        "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-movflags", "+faststart", str(encoded),
+                    ], capture_output=True, text=True, errors="replace",
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    if result.returncode:
+                        raise RuntimeError(result.stderr.strip() or f"FFmpeg lỗi với {source.name}")
+                    encoded.rename(destination)
+                self.events.put(("log", f"Đã lưu {destination.name}"))
+            self.events.put(("status", "Đã xử lý thư mục video"))
+        except (OSError, RuntimeError) as exc:
+            self.events.put(("log", str(exc)))
+            self.events.put(("status", "Upscale dừng do lỗi"))
+        finally:
+            self.events.put(("idle", None))
+
+    def clear_log(self):
+        self.results.configure(state="normal")
+        self.results.delete("1.0", "end")
+        self.results.configure(state="disabled")
+
+    def export_log(self):
+        path = filedialog.asksaveasfilename(defaultextension=".txt")
+        if path:
+            try:
+                Path(path).write_text(self.results.get("1.0", "end-1c"), encoding="utf-8")
+            except OSError as exc:
+                messagebox.showerror("Xuất log", str(exc))
+
+    def toggle_logs(self):
+        if self.log_panel.winfo_manager():
+            self.log_panel.pack_forget()
+        else:
+            self.log_panel.pack(side="bottom", fill="x", before=self.body)
+
+    def set_busy(self, busy):
+        self.running = busy
+        for button in (self.submit, self.discover_button, self.update_button):
+            if button is not None:
+                disabled = busy or (button is self.update_button and self.update_installed)
+                button.state(["disabled" if disabled else "!disabled"])
+        if self.stop_button is not None:
+            self.stop_button.state(["!disabled" if busy else "disabled"])
+
+    def poll(self):
+        while not self.events.empty():
+            event, value = self.events.get_nowait()
+            if event == "card":
+                card, state, response = value
+                card.update(state=state, result=response)
+                for item, _, _, output, _ in self.card_widgets:
+                    if item is card:
+                        output.configure(text="ĐẦU RA\n" + state)
+            elif event == "account_result":
+                self.show_result({"result": value})
+            elif event == "tools":
+                spec, entries = value
+                self.connected_config = spec
+                self.set_tools(entries)
+            elif event == "status":
+                self.status.set(value)
+            elif event == "log":
+                self.log(value)
+            elif event == "idle":
+                self.set_busy(False)
+            elif event == "release":
+                self.handle_release(value)
+            elif event == "installed":
+                self.update_installed = True
+                self.set_busy(False)
+                self.status.set(f"Đã cài {value}. Lưu dự án rồi mở lại.")
+            elif event == "update_error":
+                self.set_busy(False)
+                self.status.set("Cập nhật chưa hoàn tất")
+                messagebox.showerror("Update", value)
+        self.root.after(80, self.poll)
 
 
 if __name__ == "__main__":
     window = tk.Tk()
-    Studio(window)
+    CardStudio(window)
     window.mainloop()
