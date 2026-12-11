@@ -11,110 +11,15 @@ import tempfile
 import threading
 import urllib.request
 import uuid
-import time
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
-from urllib.error import HTTPError
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 MUSE_URL = "https://muse.ai/"
-GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/"
-OMNI_MODEL = "gemini-omni-1.2-flash"
-
-
-class OmniClient:
-    def __init__(self, key):
-        self.key = key
-
-    def json_request(self, path, payload=None):
-        data = None if payload is None else json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(GEMINI_API + path, data=data, headers={
-            "x-goog-api-key": self.key, "Content-Type": "application/json",
-        })
-        try:
-            with urllib.request.urlopen(request, timeout=300) as response:
-                return json.loads(response.read())
-        except HTTPError as exc:
-            try:
-                details = json.loads(exc.read(16384)).get("error", {}).get("message", "")
-            except (ValueError, OSError):
-                details = ""
-            raise RuntimeError(f"Gemini Omni HTTP {exc.code}: {details}".replace(self.key, "[API key]")) from None
-
-    def submit(self, instance, ratio):
-        contents = [{"type": "text", "text": instance["prompt"]}]
-        payload = {
-            "model": OMNI_MODEL,
-            "input": contents,
-            "response_format": {"type": "video", "aspect_ratio": ratio, "duration": "8s",
-                                "resolution": "720p", "delivery": "uri"},
-        }
-        if "image" in instance:
-            contents.insert(0, {"type": "image", **instance["image"]})
-            payload["generation_config"] = {"video_config": {"task": "image_to_video"}}
-        return self.json_request("interactions", payload)
-
-    def wait_video(self, interaction, stop):
-        raw = interaction.get("output_video")
-        if not isinstance(raw, dict):
-            raw = next((media for step in interaction.get("steps", []) if step.get("type") == "model_output"
-                        for media in step.get("content", []) if media.get("type") == "video"), {})
-        if raw.get("data"):
-            return base64.b64decode(raw["data"], validate=True)
-        uri = raw.get("uri", "")
-        url = urlsplit(uri)
-        path = uri if not url.scheme else url.path.removeprefix("/v1beta/")
-        file_match = re.fullmatch(r"files/([a-zA-Z0-9._-]+)(?::download)?", path)
-        if not file_match or (url.scheme and (url.scheme, url.netloc) !=
-                              ("https", "generativelanguage.googleapis.com")):
-            raise RuntimeError("Gemini Omni không trả đường dẫn tệp hợp lệ.")
-        file_path = "files/" + file_match[1]
-        deadline = time.monotonic() + 900
-        while time.monotonic() < deadline and not stop.is_set():
-            state = self.json_request(file_path).get("state")
-            if state == "ACTIVE":
-                return GEMINI_API + file_path + ":download?alt=media"
-            if state == "FAILED":
-                raise RuntimeError("Gemini Omni báo tác vụ tạo video thất bại.")
-            stop.wait(5)
-        raise RuntimeError("Dừng theo dõi. Video đã gửi vẫn có thể đang xử lý trên Google.")
-
-    def download(self, uri, target):
-        if isinstance(uri, bytes):
-            if uri[4:8] != b"ftyp":
-                raise RuntimeError("Gemini Omni không trả MP4 hợp lệ.")
-            replace_source(target, uri)
-            return
-        url = urlsplit(uri)
-        if (url.scheme, url.netloc) != ("https", "generativelanguage.googleapis.com"):
-            raise ValueError("Địa chỉ tải video không thuộc Google Gemini API.")
-        request = urllib.request.Request(uri, headers={"x-goog-api-key": self.key})
-        # Only forward the API key to the Gemini host even if Google redirects media downloads.
-        class MediaRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, headers, newurl):
-                host = urlsplit(newurl)
-                if host.scheme != "https" or not (host.netloc == "generativelanguage.googleapis.com"
-                                                   or host.netloc.endswith(".googleusercontent.com")
-                                                   or host.netloc == "storage.googleapis.com"):
-                    raise ValueError("Địa chỉ chuyển hướng tải video không hợp lệ.")
-                return urllib.request.Request(newurl)
-        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
-            part = Path(folder) / "video.mp4"
-            with urllib.request.build_opener(MediaRedirect()).open(request, timeout=90) as response, part.open("wb") as out:
-                shutil.copyfileobj(response, out)
-            with part.open("rb") as video:
-                if video.read(8)[4:] != b"ftyp":
-                    raise RuntimeError("Máy chủ không trả tệp MP4 hợp lệ.")
-            os.replace(part, target)
-REPOSITORY = "taikhoanzaizai-ux/museai"
-CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
-
-
 def fetch_update_file(filename, limit, ref="main"):
     request = urllib.request.Request(
         f"{CONTENTS_URL}{filename}?ref={ref}",
@@ -595,7 +500,6 @@ class CardStudio(StudioServices):
         self.update_installed = False
         self.stop_requested = threading.Event()
         self.config = tk.StringVar()
-        self.gemini_key = tk.StringVar(value=os.environ.get("GEMINI_API_KEY", ""))
         self.exe = tk.StringVar()
         default_exe = Path(r"D:\Codex\Muse\NHDMuseAI-v2.0.1.exe")
         if default_exe.is_file():
@@ -980,11 +884,6 @@ class CardStudio(StudioServices):
         self.status.set(f"Đã cập nhật lên {VERSION} và khôi phục các card đang soạn.")
 
     def build_settings(self):
-        provider = ttk.LabelFrame(self.body, text="Tạo video trực tiếp · Gemini Omni", padding=10)
-        provider.pack(fill="x", pady=(0, 10))
-        ttk.Label(provider, text="Gemini API key").pack(side="left")
-        ttk.Entry(provider, textvariable=self.gemini_key, show="*").pack(side="left", fill="x", expand=True, padx=8)
-        ttk.Label(provider, text="Dùng trong phiên").pack(side="right")
         for label, variable, chooser in (
             ("NHD MuseAI EXE", self.exe, lambda: self.pick_path(self.exe, "*.exe")),
             ("Hoặc cấu hình MCP JSON", self.config, lambda: self.pick_path(self.config, "*.json")),
@@ -1130,8 +1029,11 @@ class CardStudio(StudioServices):
             card["prompt"] = editor.get("1.0", "end-1c")
         cards = [selected] if selected else list(self.boards[self.page])
         active = [card for card in cards if card["prompt"].strip() or card["files"]]
-        if self.page in ("text", "image") or (active and all(c["mode"] in ("text", "image") for c in active)):
-            self.submit_omni(active)
+        if self.page == "text" or (active and all(c["mode"] == "text" for c in active)):
+            self.submit_muse_web(active)
+            return
+        if any(c["mode"] == "text" for c in active):
+            messagebox.showinfo("Muse.ai", "Chạy riêng các card Văn bản → Video để gửi qua Muse.ai.")
             return
         try:
             spec = self.spec()
@@ -1156,75 +1058,94 @@ class CardStudio(StudioServices):
         if messagebox.askyesno("Gửi tới Muse", f"Gửi {len(jobs)} card theo thứ tự đang hiển thị?"):
             self.start_card_job(spec, self.send_cards, jobs)
 
-    def submit_omni(self, cards):
-        key = self.gemini_key.get().strip()
-        ratio = self.ratio.get()
+    def submit_muse_web(self, cards):
         try:
-            if not key:
-                raise ValueError("Nhập Gemini API key của dự án đã bật thanh toán trong Cài đặt.")
-            if not cards:
-                raise ValueError("Thêm nội dung vào ít nhất một card.")
-            if ratio not in ("9:16", "16:9") or self.count.get() != 1:
-                raise ValueError("Chọn 9:16 hoặc 16:9 và 1 đầu ra mỗi card.")
-            jobs = []
-            for index, card in enumerate(cards, 1):
-                prompt = " ".join(part for part in (self.prefix.get().strip(), card["prompt"].strip()) if part)
-                if not prompt:
-                    raise ValueError(f"Card {index} cần prompt.")
-                instance = {"prompt": prompt}
-                if card["mode"] == "image":
-                    if len(card["files"]) != 1:
-                        raise ValueError(f"Card {index} cần đúng một ảnh nguồn.")
-                    image = Path(card["files"][0])
-                    types = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
-                    mime = types.get(image.suffix.lower())
-                    if not mime or image.stat().st_size > 8 * 1024 * 1024:
-                        raise ValueError(f"Card {index} cần ảnh JPG hoặc PNG tối đa 8 MiB.")
-                    instance["image"] = {"data": base64.b64encode(image.read_bytes()).decode("ascii"),
-                                         "mime_type": mime}
-                jobs.append((card, instance))
-        except (ValueError, OSError, tk.TclError) as exc:
-            messagebox.showerror("Gemini Omni", str(exc))
+            if not cards or any(not card["prompt"].strip() for card in cards):
+                raise ValueError("Nhập prompt trước khi gửi.")
+            profiles = self.muse_profiles.list()
+            if not profiles:
+                raise ValueError("Tạo hồ sơ và đăng nhập Muse.ai trong mục Tài khoản.")
+            if len(profiles) == 1:
+                profile = profiles[0]
+            else:
+                name = simpledialog.askstring("Hồ sơ Muse.ai", "Nhập đúng nickname muốn dùng:\n" +
+                                              "\n".join(p["name"] for p in profiles), parent=self.root)
+                if name is None:
+                    return
+                profile = next((p for p in profiles if p["name"] == name.strip()), None)
+                if profile is None:
+                    raise ValueError("Nickname không khớp hồ sơ đã lưu.")
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            messagebox.showerror("Muse.ai", "Cài Playwright bằng lệnh: python -m pip install playwright")
             return
-        folder = filedialog.askdirectory(title="Chọn thư mục lưu MP4")
-        if not folder or not messagebox.askyesno(
-            "Gửi Gemini Omni", f"Gửi {len(jobs)} card (mỗi video 8 giây, 720p)? Google tính phí theo dự án API.",
-        ):
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Muse.ai", str(exc))
             return
+        if not messagebox.askyesno("Gửi tới Muse.ai", f"Gửi {len(cards)} prompt vào các chat phụ mới "
+                                   f"trong hồ sơ {profile['name']}?"):
+            return
+        prefix, ratio = self.prefix.get().strip(), self.ratio.get()
+        jobs = [(card, f"Tạo một clip video tỉ lệ {ratio} từ prompt sau. "
+                       "Nếu tạo được, trả tệp MP4 hoặc liên kết tải. Nếu thiếu quyền hay công cụ, "
+                       "hãy báo rõ trước khi thực hiện.\n\n" +
+                       " ".join(part for part in (prefix, card["prompt"].strip()) if part)) for card in cards]
+        profile_dir = self.muse_profiles.directory / "profiles" / profile["id"]
         self.stop_requested.clear()
         self.set_busy(True)
-        self.status.set("Đang gửi card trực tiếp đến Gemini Omni…")
-        threading.Thread(target=self.run_omni, args=(OmniClient(key), jobs, ratio, Path(folder)), daemon=True).start()
+        self.status.set("Đang mở Muse.ai bằng hồ sơ Edge đã lưu…")
+        threading.Thread(target=self.run_muse_web, args=(sync_playwright, profile_dir, jobs), daemon=True).start()
 
-    def run_omni(self, client, jobs, ratio, folder):
-        def render(index, card, instance):
-            if self.stop_requested.is_set():
-                return False
-            operation = None
-            self.events.put(("card", (card, "Đang gửi Gemini Omni", None)))
-            try:
-                interaction = client.submit(instance, ratio)
-                operation = interaction.get("id")
-                self.events.put(("log", f"Card {index}: {operation}"))
-                self.events.put(("card", (card, "Gemini Omni đang xử lý", {"operation": operation})))
-                uri = client.wait_video(interaction, self.stop_requested)
-                target = folder / f"qmg-omni-{index:03d}-{uuid.uuid4().hex[:10]}.mp4"
-                client.download(uri, target)
-                result = {"operation": operation, "structuredContent": {"output_path": str(target)}}
-                self.events.put(("card", (card, "Đã lưu MP4", result)))
-                return True
-            except Exception as exc:
-                message = str(exc).replace(client.key, "[API key]")
-                self.events.put(("card", (card, "Chưa có MP4", {"operation": operation, "error": message})))
-                self.events.put(("log", f"Card {index}: {message}"))
-                return False
+    def run_muse_web(self, playwright, profile_dir, jobs):
+        sent = 0
         try:
-            with ThreadPoolExecutor(max_workers=3) as workers:
-                pending = [workers.submit(render, index, card, instance)
-                           for index, (card, instance) in enumerate(jobs, 1)]
-                complete = sum(job.result() for job in pending)
-            self.events.put(("status", f"Gemini Omni: đã lưu {complete}/{len(jobs)} video."))
+            with playwright() as driver:
+                try:
+                    browser = driver.chromium.launch_persistent_context(str(profile_dir), channel="msedge",
+                                                                        headless=False, timeout=25000)
+                except Exception as exc:
+                    raise RuntimeError("Không mở được hồ sơ Edge cho QMG. Nếu hồ sơ này đang mở trong Edge, "
+                                       "đóng các cửa sổ của hồ sơ đó trước khi gửi.") from exc
+                try:
+                    page = browser.new_page()
+                    page.goto(MUSE_URL, wait_until="domcontentloaded", timeout=30000)
+                    if urlsplit(page.url).netloc != "muse.ai":
+                        raise RuntimeError("Phiên này cần đăng nhập lại trên Muse.ai.")
+                    chat_label = re.compile(r"^(Chats|Đoạn chat)(?:$| )", re.I)
+                    new_label = re.compile(r"^(New side chat|Đoạn chat phụ mới)$", re.I)
+                    message_label = re.compile(r"^(Message|Nhắn tin)$", re.I)
+                    for index, (card, prompt) in enumerate(jobs, 1):
+                        if self.stop_requested.is_set():
+                            break
+                        if urlsplit(page.url).netloc != "muse.ai":
+                            raise RuntimeError("Trang đã rời Muse.ai. Dừng gửi.")
+                        new = page.get_by_role("button", name=new_label)
+                        if not new.is_visible():
+                            page.get_by_role("button", name=chat_label).first.click(timeout=12000)
+                        new.click(timeout=12000)
+                        composer = page.get_by_role("textbox", name=message_label).last
+                        composer.fill(prompt, timeout=12000)
+                        # Do not retry a submit automatically when acknowledgement is uncertain.
+                        self.events.put(("card", (card, "Đang gửi Muse.ai", None)))
+                        if urlsplit(page.url).netloc != "muse.ai":
+                            raise RuntimeError("Trang đã rời Muse.ai. Dừng gửi.")
+                        composer.press("Enter", timeout=12000)
+                        try:
+                            page.get_by_role("log").get_by_text(prompt, exact=True).last.wait_for(
+                                state="visible", timeout=15000)
+                        except Exception as exc:
+                            self.events.put(("card", (card, "Chưa xác nhận đã gửi", None)))
+                            raise RuntimeError(f"Card {index}: chưa thấy tin nhắn trong chat. "
+                                               "Kiểm tra Muse.ai trước khi thử lại.") from exc
+                        sent += 1
+                        self.events.put(("card", (card, "Đã gửi Muse.ai", {"chat_url": page.url})))
+                        self.events.put(("log", f"Card {index}: đã gửi trong chat Muse.ai"))
+                finally:
+                    browser.close()
+        except Exception as exc:
+            self.events.put(("log", f"Muse.ai: {exc}"))
         finally:
+            self.events.put(("status", f"Muse.ai: xác nhận đã gửi {sent}/{len(jobs)} card."))
             self.events.put(("idle", None))
 
     def send_cards(self, client, _spec, jobs):
