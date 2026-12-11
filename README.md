@@ -11,9 +11,9 @@
 - **Upscale** dùng FFmpeg để đổi kích thước video theo khung hình gốc, với các mức 1080p, 2K và 4K. Chọn riêng thư mục nguồn và thư mục lưu.
 - **Tài khoản** đọc được danh sách nếu máy chủ công bố công cụ tương thích. Proxy vận hành trong Muse. Nhật ký QMG có thể xuất TXT.
 
-## Tạo video trực tiếp trong QMG
+## Gửi prompt thẳng tới Muse.ai
 
-Mở **Cài đặt → Tạo video trực tiếp · Gemini Omni** và nhập Gemini API key từ dự án được cấp quyền tạo video. **Văn bản → Video** và **Ảnh → Video** gửi trực tiếp đến Google qua Gemini Interactions API, tối đa ba card đồng thời. Chọn 9:16 hoặc 16:9, một đầu ra mỗi card và thư mục nhận MP4. Google có thể tính phí. QMG dùng key trong phiên hoặc đọc biến `GEMINI_API_KEY` và không ghi key vào dự án.
+Với **Văn bản → Video**, QMG dùng Edge và hồ sơ đăng nhập Muse đã tạo trong **Tài khoản**. Cài thư viện Playwright bằng `python -m pip install playwright` trong đúng Python chạy QMG. Nếu Edge đang mở cửa sổ của hồ sơ này, đóng cửa sổ đó để QMG có thể mở lại bằng Playwright. Chọn **Tạo** hoặc **Chạy tất cả** rồi xác nhận gửi. Mỗi prompt được gửi vào một chat phụ mới. QMG ghi nhận đã gửi khi nhìn thấy tin nhắn xuất hiện trong chat. Kết quả cần xem trong Muse.ai. QMG chưa tự tải MP4 từ Muse.
 
 ## Kết nối Muse cho các màn còn lại
 
