@@ -18,8 +18,10 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 MUSE_URL = "https://muse.ai/"
+REPOSITORY = "taikhoanzaizai-ux/museai"
+CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
 
 
 def muse_dependency_dir():
