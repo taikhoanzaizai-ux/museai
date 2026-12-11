@@ -18,7 +18,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 MUSE_URL = "https://muse.ai/"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
@@ -338,6 +338,48 @@ def available_fields(tool, schema_type):
             if isinstance(schema, dict) and schema.get("type") in (None, schema_type)]
 
 
+def input_fields(schema, prefix=""):
+    for key, field in schema.get("properties", {}).items():
+        if not isinstance(field, dict):
+            continue
+        path = prefix + key
+        yield path, field
+        if isinstance(field.get("properties"), dict):
+            yield from input_fields(field, path + ".")
+        if isinstance(field.get("items"), dict) and isinstance(field["items"].get("properties"), dict):
+            yield from input_fields(field["items"], path + "[].")
+
+
+def assign_input(target, path, value):
+    parts = path.split(".")
+    for part in parts[:-1]:
+        if part.endswith("[]"):
+            rows = target.setdefault(part[:-2], [{}])
+            if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+                raise ValueError(f"Ánh xạ {path} cần đúng một card trong tham số JSON.")
+            target = rows[0]
+        else:
+            target = target.setdefault(part, {})
+            if not isinstance(target, dict):
+                raise ValueError(f"Tham số {part} phải là JSON object.")
+    if parts[-1] in target:
+        raise ValueError(f"Tham số {path} đã có trong JSON bổ sung.")
+    target[parts[-1]] = value
+
+
+def missing_inputs(schema, value, prefix=""):
+    if isinstance(value, dict):
+        missing = [prefix + key for key in schema.get("required", []) if key not in value]
+        for key, child in schema.get("properties", {}).items():
+            if key in value and isinstance(child, dict):
+                missing.extend(missing_inputs(child, value[key], prefix + key + "."))
+        return missing
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        return [key for index, item in enumerate(value)
+                for key in missing_inputs(schema["items"], item, f"{prefix}[{index}].")]
+    return []
+
+
 def output_files(response):
     """Read explicit local media references from MCP results."""
     if not isinstance(response, dict) or response.get("isError"):
@@ -378,7 +420,8 @@ def output_files(response):
 
 def card_arguments(card, binding, tool, options):
     name, prompt_key, file_key, ratio_key, count_key, extra = binding
-    props = tool.get("inputSchema", {}).get("properties", {})
+    schema = tool.get("inputSchema", {})
+    props = dict(input_fields(schema))
     arguments = json.loads(extra)
     if not isinstance(arguments, dict):
         raise ValueError("Tham số bổ sung phải là JSON object.")
@@ -393,7 +436,7 @@ def card_arguments(card, binding, tool, options):
     if card["files"] and not file_key:
         raise ValueError("Chưa ánh xạ trường ảnh tham chiếu trong Cài đặt.")
     prefix, ratio, count = options
-    arguments[prompt_key] = " ".join(part for part in (prefix.strip(), card["prompt"].strip()) if part)
+    assign_input(arguments, prompt_key, " ".join(part for part in (prefix.strip(), card["prompt"].strip()) if part))
     if file_key and card["files"]:
         if any(not Path(path).is_file() for path in card["files"]):
             raise ValueError("Ít nhất một ảnh tham chiếu không còn tồn tại.")
@@ -402,13 +445,13 @@ def card_arguments(card, binding, tool, options):
             if len(files) != 1:
                 raise ValueError("Công cụ này chỉ nhận một ảnh tham chiếu.")
             files = files[0]
-        arguments[file_key] = files
+        assign_input(arguments, file_key, files)
     if ratio_key:
-        arguments[ratio_key] = ratio
+        assign_input(arguments, ratio_key, ratio)
     if count_key:
-        arguments[count_key] = count
-    required = tool.get("inputSchema", {}).get("required", [])
-    missing = [key for key in required if key not in arguments]
+        value = str(count) if props[count_key].get("type") == "string" else count
+        assign_input(arguments, count_key, value)
+    missing = missing_inputs(schema, arguments)
     if missing:
         raise ValueError("Thiếu tham số MCP: " + ", ".join(missing))
     return name, arguments
@@ -799,10 +842,11 @@ class CardStudio(StudioServices):
                 box.pack(fill="x")
                 self.binding_boxes.append(box)
                 if index == 0:
-                    box.bind("<<ComboboxSelected>>", lambda _: self.refresh_binding_fields())
+                    box.bind("<<ComboboxSelected>>", lambda _: self.suggest_muse_fields())
             else:
                 ttk.Entry(row, textvariable=variable).pack(fill="x")
         self.button(form, "Lưu ánh xạ cho màn này", self.save_binding, accent=True)
+        self.button(form, "Xem cấu trúc công cụ", self.show_tool_schema)
         self.load_binding()
 
     def pick_path(self, variable, extension):
@@ -850,14 +894,41 @@ class CardStudio(StudioServices):
             return
         self.binding_boxes[0].configure(values=list(self.tools))
         tool = self.tools.get(self.mapping[0].get(), {})
-        props = tool.get("inputSchema", {}).get("properties", {})
+        props = dict(input_fields(tool.get("inputSchema", {})))
         fields = (
-            available_fields(tool, "string"),
-            [key for key in props if key in available_fields(tool, "string") or key in available_fields(tool, "array")],
-            available_fields(tool, "string"), available_fields(tool, "integer"),
+            [key for key, field in props.items() if field.get("type") in (None, "string")],
+            [key for key, field in props.items() if field.get("type") in ("string", "array")],
+            [key for key, field in props.items() if field.get("type") in (None, "string")],
+            [key for key, field in props.items() if field.get("type") in ("integer", "number") or
+             (field.get("type") == "string" and key.split(".")[-1] in ("so_anh", "so_dau_ra"))],
         )
         for box, values in zip(self.binding_boxes[1:], fields):
             box.configure(values=["", *values])
+
+    def suggest_muse_fields(self):
+        self.refresh_binding_fields()
+        tool = self.tools.get(self.mapping[0].get(), {})
+        fields = dict(input_fields(tool.get("inputSchema", {})))
+        prompt_names = {"prompt", "noi_dung", "text_prompt"}
+        prompts = [key for key, field in fields.items() if field.get("type") in (None, "string")
+                   and key.split(".")[-1] in prompt_names]
+        self.mapping[1].set(prompts[0] if len(prompts) == 1 else "")
+        self.mapping[2].set("")
+        self.mapping[3].set("ty_le" if "ty_le" in fields else "")
+        self.mapping[4].set("")
+        if tool.get("name") == "tao_card" and self.mapping_mode.get() == "text":
+            choices = fields.get("man", {}).get("enum", [])
+            text_modes = {"text", "text_to_video", "text2video", "t2v", "van_ban_video", "van_ban_sang_video"}
+            matches = [value for value in choices if isinstance(value, str) and value.casefold() in text_modes]
+            if len(matches) == 1 and self.mapping[5].get().strip() == "{}":
+                self.mapping[5].set(json.dumps({"man": matches[0]}, ensure_ascii=False))
+
+    def show_tool_schema(self):
+        tool = self.tools.get(self.mapping[0].get())
+        if tool is None:
+            messagebox.showinfo("Cấu trúc MCP", "Chọn tên công cụ trước.")
+            return
+        self.show_result({"result": tool})
 
     def save_binding(self):
         values = tuple(variable.get() for variable in self.mapping)
