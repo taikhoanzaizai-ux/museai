@@ -18,7 +18,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 MUSE_URL = "https://muse.ai/"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
@@ -338,16 +338,35 @@ def available_fields(tool, schema_type):
             if isinstance(schema, dict) and schema.get("type") in (None, schema_type)]
 
 
-def input_fields(schema, prefix=""):
+def resolve_input(schema, root):
+    ref = schema.get("$ref", "")
+    seen = set()
+    while ref.startswith("#/$defs/") and ref not in seen:
+        seen.add(ref)
+        name = ref.split("/")[-1].replace("~1", "/").replace("~0", "~")
+        target = root.get("$defs", {}).get(name)
+        if not isinstance(target, dict):
+            break
+        schema = {**target, **{key: value for key, value in schema.items() if key != "$ref"}}
+        ref = schema.get("$ref", "")
+    return schema
+
+
+def input_fields(schema, prefix="", root=None, depth=0):
+    if depth > 12:
+        return
+    root = schema if root is None else root
     for key, field in schema.get("properties", {}).items():
         if not isinstance(field, dict):
             continue
+        field = resolve_input(field, root)
         path = prefix + key
         yield path, field
         if isinstance(field.get("properties"), dict):
-            yield from input_fields(field, path + ".")
-        if isinstance(field.get("items"), dict) and isinstance(field["items"].get("properties"), dict):
-            yield from input_fields(field["items"], path + "[].")
+            yield from input_fields(field, path + ".", root, depth + 1)
+        if isinstance(field.get("items"), dict):
+            item = resolve_input(field["items"], root)
+            yield from input_fields(item, path + "[].", root, depth + 1)
 
 
 def assign_input(target, path, value):
@@ -367,17 +386,35 @@ def assign_input(target, path, value):
     target[parts[-1]] = value
 
 
-def missing_inputs(schema, value, prefix=""):
+def missing_inputs(schema, value, prefix="", root=None):
+    root = schema if root is None else root
+    schema = resolve_input(schema, root)
     if isinstance(value, dict):
         missing = [prefix + key for key in schema.get("required", []) if key not in value]
         for key, child in schema.get("properties", {}).items():
             if key in value and isinstance(child, dict):
-                missing.extend(missing_inputs(child, value[key], prefix + key + "."))
+                missing.extend(missing_inputs(child, value[key], prefix + key + ".", root))
         return missing
     if isinstance(value, list) and isinstance(schema.get("items"), dict):
         return [key for index, item in enumerate(value)
-                for key in missing_inputs(schema["items"], item, f"{prefix}[{index}].")]
+                for key in missing_inputs(schema["items"], item, f"{prefix}[{index}].", root)]
     return []
+
+
+def nhd_card_binding(mode, tool):
+    fields = dict(input_fields(tool.get("inputSchema", {})))
+    modes = {"text": "text-to-video", "image": "image-to-video",
+             "character": "consistent-video", "still": "story-image"}
+    if not tool.get("name") == "tao_card" or mode not in modes:
+        return None
+    if not {"man", "cards[].prompt", "chay"} <= fields.keys():
+        return None
+    if modes[mode] not in fields["man"].get("enum", []):
+        return None
+    return ("tao_card", "cards[].prompt",
+            "cards[].anh" if mode != "text" and "cards[].anh" in fields else "",
+            "ty_le" if "ty_le" in fields else "", "",
+            json.dumps({"man": modes[mode], "chay": True}))
 
 
 def output_files(response):
@@ -918,7 +955,13 @@ class CardStudio(StudioServices):
 
     def set_tools(self, entries):
         self.tools = {entry["name"]: entry for entry in entries}
-        self.refresh_binding_fields()
+        for mode in CARD_MODES:
+            binding = nhd_card_binding(mode, self.tools.get("tao_card", {}))
+            if binding and (mode not in self.bindings or
+                            self.bindings[mode][0] == "tao_card" and self.bindings[mode][1] != binding[1]):
+                self.bindings[mode] = binding
+        if self.page == "settings":
+            self.load_binding()
 
     def load_binding(self):
         for variable, value in zip(self.mapping, self.bindings.get(self.mapping_mode.get(), ("", "", "", "", "", "{}"))):
@@ -944,6 +987,11 @@ class CardStudio(StudioServices):
     def suggest_muse_fields(self):
         self.refresh_binding_fields()
         tool = self.tools.get(self.mapping[0].get(), {})
+        binding = nhd_card_binding(self.mapping_mode.get(), tool)
+        if binding:
+            for variable, value in zip(self.mapping, binding):
+                variable.set(value)
+            return
         fields = dict(input_fields(tool.get("inputSchema", {})))
         prompt_names = {"prompt", "noi_dung", "text_prompt"}
         prompts = [key for key, field in fields.items() if field.get("type") in (None, "string")
@@ -971,6 +1019,8 @@ class CardStudio(StudioServices):
         try:
             if not isinstance(json.loads(values[-1]), dict) or values[0] not in self.tools or not values[1]:
                 raise ValueError("Chọn công cụ, trường prompt và nhập tham số bổ sung dạng JSON object.")
+            if len([key for key in values[1:5] if key]) != len({key for key in values[1:5] if key}):
+                raise ValueError("Mỗi trường MCP chỉ được ánh xạ một lần.")
             self.bindings[self.mapping_mode.get()] = values
             self.status.set(f"Đã lưu ánh xạ phiên này cho {PAGES[self.mapping_mode.get()]}")
         except ValueError as exc:
@@ -1006,21 +1056,37 @@ class CardStudio(StudioServices):
             self.start_card_job(spec, self.send_cards, jobs)
 
     def send_cards(self, client, _spec, jobs):
-        for index, (card, name, args) in enumerate(jobs, 1):
+        batches = []
+        for card, name, args in jobs:
+            batchable = name == "tao_card" and args.get("chay") is True and isinstance(args.get("cards"), list)
+            settings = {key: value for key, value in args.items() if key != "cards"}
+            if (batchable and batches and batches[-1][3] == settings
+                    and len(batches[-1][2]["cards"]) + len(args["cards"]) <= 1000):
+                batches[-1][0].append(card)
+                batches[-1][2]["cards"].extend(args["cards"])
+            else:
+                payload = {**args, "cards": list(args["cards"])} if batchable else args
+                batches.append(([card], name, payload, settings if batchable else None))
+        sent = 0
+        for index, (cards, name, args, _) in enumerate(batches, 1):
             if self.stop_requested.is_set():
-                self.events.put(("status", f"Đã dừng. {len(jobs) - index + 1} card chưa gửi."))
+                self.events.put(("status", f"Đã dừng. {len(jobs) - sent} card chưa gửi."))
                 return
-            self.events.put(("card", (card, "Đang gửi", None)))
+            for card in cards:
+                self.events.put(("card", (card, "Đang gửi", None)))
             try:
                 response = client.request("tools/call", {"name": name, "arguments": args})
             except Exception as exc:
-                self.events.put(("card", (card, "Chưa xác định kết quả", None)))
-                raise RuntimeError(f"Card {index}: {exc}") from exc
+                for card in cards:
+                    self.events.put(("card", (card, "Chưa xác định kết quả", None)))
+                raise RuntimeError(f"Lượt gửi {index}: {exc}") from exc
             failed = response.get("isError")
             files = output_files(response)
             state = "Muse báo lỗi" if failed else (f"Có {len(files)} tệp đầu ra" if files else "Muse đã phản hồi")
-            self.events.put(("card", (card, state, response)))
-            self.events.put(("log", f"Card {index}: {name} · {'Lỗi' if failed else 'Đã phản hồi'}"))
+            for card in cards:
+                self.events.put(("card", (card, state, response)))
+            sent += len(cards)
+            self.events.put(("log", f"Lượt {index}: {name} · {len(cards)} card · {'Lỗi' if failed else 'Đã phản hồi'}"))
             if failed:
                 self.events.put(("status", "Đã dừng hàng đợi tại card báo lỗi"))
                 return
