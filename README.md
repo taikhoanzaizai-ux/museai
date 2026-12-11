@@ -11,9 +11,9 @@
 - **Upscale** dùng FFmpeg để đổi kích thước video theo khung hình gốc, với các mức 1080p, 2K và 4K. Chọn riêng thư mục nguồn và thư mục lưu.
 - **Tài khoản** đọc được danh sách nếu máy chủ công bố công cụ tương thích. Proxy vận hành trong Muse. Nhật ký QMG có thể xuất TXT.
 
-## Gửi prompt thẳng tới Muse.ai
+## Tạo video qua Muse.ai
 
-Với **Văn bản → Video**, QMG dùng Edge và hồ sơ đăng nhập Muse đã tạo trong **Tài khoản**. Cài thư viện Playwright bằng `python -m pip install playwright` trong đúng Python chạy QMG. Nếu Edge đang mở cửa sổ của hồ sơ này, đóng cửa sổ đó để QMG có thể mở lại bằng Playwright. Chọn **Tạo** hoặc **Chạy tất cả** rồi xác nhận gửi. Mỗi prompt được gửi vào một chat phụ mới. QMG ghi nhận đã gửi khi nhìn thấy tin nhắn xuất hiện trong chat. Kết quả cần xem trong Muse.ai. QMG chưa tự tải MP4 từ Muse.
+Vào **Tài khoản** để tạo hồ sơ Edge và đăng nhập trên Muse.ai. Trong **Văn bản → Video**, chọn **Tạo** hoặc **Chạy tất cả**, rồi chọn thư mục đích. QMG cài Playwright khi cần, gửi từng card vào chat phụ riêng và theo dõi tối đa 3 card trong một nhóm. QMG lưu tệp khi Muse trả video hoặc liên kết MP4 nhận diện được trong chat. Nếu không thấy MP4 trong thời hạn theo dõi, dùng URL chat trong **Kết quả** để kiểm tra. Nếu hồ sơ Edge đang mở, đóng cửa sổ của hồ sơ đó để QMG có thể mở lại bằng Playwright.
 
 ## Kết nối Muse cho các màn còn lại
 
