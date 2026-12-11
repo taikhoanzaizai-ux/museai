@@ -1,21 +1,26 @@
 # QMG Muse Studio
 
-Bản đầu cho Windows, chạy bằng Python 3.11 và Tkinter có sẵn trong bộ cài Python. Mở thư mục đã giải nén rồi chạy `py -3.11 app.py`.
+Ứng dụng Windows để xếp card sản xuất và gửi tác vụ qua MCP. Chạy bằng Python 3.11 và Tkinter với lệnh `py -3.11 app.py`.
 
-1. Trong NHD MuseAI, mở **Cài đặt → Kết nối Claude (MCP)** và lấy cấu hình Claude Desktop. Lưu cấu hình vào tệp JSON riêng. Nếu app đã được cấu hình trong Claude Desktop, có thể chọn tệp cấu hình hiện có.
-2. Chọn tệp JSON trong QMG Muse Studio rồi bấm **Đọc công cụ MCP**. Kiểm tra lệnh trong JSON trước khi xác nhận khởi động.
-3. Chọn công cụ tạo nội dung và trường chứa prompt theo schema hiển thị trong khung phản hồi. Điền các tham số bắt buộc còn lại vào ô **Tham số JSON**.
-4. Nhập prompt hoặc mở tệp TXT UTF-8. Dùng một dòng `---` để tách các cảnh. Bấm **Gửi hàng đợi sang Muse** để gửi lần lượt. Ứng dụng ghi từng phản hồi MCP và dừng hàng đợi nếu máy chủ báo lỗi.
-5. Dùng **Lưu dự án** để lưu danh sách prompt thành JSON và mở lại sau. Tệp dự án QMG không chứa thông tin đăng nhập.
+## Sản xuất
 
-Bản này dùng máy chủ MCP stdio từ cấu hình do NHD MuseAI cung cấp. Phản hồi MCP có thể là mã tác vụ, URL hoặc nội dung khác tùy công cụ. Bản này chưa theo dõi tác vụ sau khi gửi, tự tải video, điều hành tài khoản, hay nhập dự án JSON của NHD MuseAI.
+- **Văn bản → Video, Ảnh → Video, Video đồng nhất và Ảnh theo kịch bản** có bảng card riêng. Có thể nhập nhiều prompt qua TXT UTF-8, mỗi cảnh cách nhau bằng dòng `---`, nhân đôi, đổi thứ tự và gửi từng card hoặc cả màn.
+- **Ảnh → Video** nhập được một thư mục ảnh. Kho ảnh tham chiếu dùng chung trong dự án; một card nhất quán hoặc ảnh theo kịch bản nhận tối đa 10 ảnh.
+- **Workflow** xếp card thuộc nhiều chế độ và gửi theo thứ tự. Đây là hàng đợi tuần tự; chưa truyền tự động đầu ra giữa các bước.
+- **Kịch bản YouTube** có hai card ban đầu cho hai yêu cầu. Tạo nội dung yêu cầu MCP tương ứng. **Voice Studio** hỗ trợ gửi qua MCP hoặc xuất WAV bằng giọng nói tương thích được cài trong Windows.
+- **Upscale** dùng FFmpeg để đổi kích thước video theo khung hình gốc, với các mức 1080p, 2K và 4K. Chọn riêng thư mục nguồn và thư mục lưu.
+- **Tài khoản** đọc được danh sách nếu máy chủ công bố công cụ tương thích. Proxy vận hành trong Muse. Nhật ký QMG có thể xuất TXT.
 
-## Cập nhật qua GitHub
+## Kết nối Muse
 
-Bấm **Update** để kiểm tra phiên bản. Nếu đồng ý cài, ứng dụng tải `app.py` từ commit được chỉ định trong `update.json`, kiểm tra SHA-256 và cú pháp Python, rồi thay tệp bằng thao tác nguyên tử. Tệp trước đó được giữ ở `app.py.bak`. Lưu dự án và mở lại ứng dụng để dùng bản mới. Dùng bản giải nén trong thư mục người dùng có quyền ghi.
+1. Mở **Cài đặt**, chọn EXE NHD MuseAI hoặc tệp JSON cấu hình MCP stdio. Với EXE, ứng dụng dùng tham số `--mcp`.
+2. Bấm **Đọc công cụ MCP** rồi ánh xạ công cụ và trường tham số thực của từng chế độ. Chỉ các trường đã ánh xạ mới được gửi. Ảnh tham chiếu được gửi dưới dạng đường dẫn tệp cho công cụ có schema phù hợp.
+3. Dùng hộp **Kết quả** để đọc phản hồi hoặc lưu JSON. Trạng thái Muse phản hồi xác nhận có kết quả MCP, còn trạng thái render và nội dung phụ thuộc công cụ.
 
-Khi phát hành, tăng `VERSION` trong `app.py` và đưa tệp đó lên nhánh `main` trước. Sau đó cập nhật `update.json` với ba trường `version`, `commit` (SHA của commit có tệp mới) và `sha256` (SHA-256 của đúng tệp `app.py` ở commit đó). Máy khách chỉ cài phiên bản cao hơn phiên bản đang chạy.
+Ứng dụng hỗ trợ mở dự án QMG cũ chỉ chứa prompt. Dự án hiện tại lưu các card, ảnh tham chiếu và tùy chọn. Hiện chưa hỗ trợ nhập định dạng dự án NHD, tải hoặc ghép thành phẩm tự động, clone giọng, quản lý phiên tài khoản hoặc điều phối proxy. Ánh xạ MCP được giữ trong phiên đang chạy.
 
-## Phạm vi đối chiếu
+## Update qua GitHub
 
-NHD MuseAI v2.0.1 có các màn tạo video từ văn bản, từ ảnh, video đồng nhất, ảnh theo kịch bản và Workflow. Hướng dẫn đi kèm mô tả lưu dự án riêng, hồ sơ trình duyệt, cơ sở dữ liệu cục bộ và tích hợp MCP. Cấu hình có tùy chọn số luồng, phân phối tài khoản, thử lại, tự tải và tự ghép. QMG ưu tiên gửi batch qua công cụ MCP được công bố. Các tính năng yêu cầu phiên đăng nhập hoặc dịch vụ Muse thật cần được kiểm chứng trước khi coi là thay thế được bản gốc.
+Bấm **Update qua GitHub** ở thanh bên. Nếu đồng ý cài, ứng dụng tải đúng `app.py` từ commit trong `update.json`, kiểm tra SHA-256 và cú pháp Python, giữ `app.py.bak` rồi thay mã nguồn. Lưu dự án và mở lại ứng dụng để chạy bản mới.
+
+Khi phát hành, tăng `VERSION` và đưa `app.py` lên nhánh `main`. Sau đó cập nhật `update.json` với `version`, `commit` và `sha256` của đúng tệp tại commit đó.
