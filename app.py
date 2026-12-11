@@ -18,8 +18,20 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 MUSE_URL = "https://muse.ai/"
+
+
+def muse_dependency_dir():
+    return Path(tempfile.gettempdir()) / f"qmg-muse-deps-cp{sys.version_info.major}{sys.version_info.minor}"
+
+
+def load_muse_playwright():
+    directory = muse_dependency_dir()
+    if (directory / "playwright" / "sync_api" / "__init__.py").is_file() and str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+    from playwright.sync_api import sync_playwright
+    return sync_playwright
 def fetch_update_file(filename, limit, ref="main"):
     request = urllib.request.Request(
         f"{CONTENTS_URL}{filename}?ref={ref}",
@@ -1075,9 +1087,12 @@ class CardStudio(StudioServices):
                 profile = next((p for p in profiles if p["name"] == name.strip()), None)
                 if profile is None:
                     raise ValueError("Nickname không khớp hồ sơ đã lưu.")
-            from playwright.sync_api import sync_playwright
+            sync_playwright = load_muse_playwright()
         except ImportError:
-            messagebox.showerror("Muse.ai", "Cài Playwright bằng lệnh: python -m pip install playwright")
+            if messagebox.askyesno("Cài Playwright", "Cài Playwright cho đúng phiên bản Python đang chạy QMG?"):
+                self.set_busy(True)
+                self.status.set("Đang cài Playwright cho QMG…")
+                threading.Thread(target=self.install_muse_playwright, args=(cards,), daemon=True).start()
             return
         except (ValueError, OSError) as exc:
             messagebox.showerror("Muse.ai", str(exc))
@@ -1095,6 +1110,22 @@ class CardStudio(StudioServices):
         self.set_busy(True)
         self.status.set("Đang mở Muse.ai bằng hồ sơ Edge đã lưu…")
         threading.Thread(target=self.run_muse_web, args=(sync_playwright, profile_dir, jobs), daemon=True).start()
+
+    def install_muse_playwright(self, cards):
+        try:
+            directory = muse_dependency_dir()
+            result = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--target", str(directory),
+                 "--upgrade", "--disable-pip-version-check", "--retries", "1",
+                 "--timeout", "20", "playwright==1.66.0"],
+                capture_output=True, timeout=240, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode:
+                raise RuntimeError(result.stderr.decode("utf-8", errors="replace").strip()[-500:] or "pip báo lỗi.")
+            load_muse_playwright()
+            self.events.put(("playwright_ready", cards))
+        except (OSError, ImportError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            self.events.put(("playwright_error", str(exc)))
 
     def run_muse_web(self, playwright, profile_dir, jobs):
         sent = 0
@@ -1473,6 +1504,15 @@ try {
                 self.log(value)
             elif event == "idle":
                 self.set_busy(False)
+            elif event == "playwright_ready":
+                self.set_busy(False)
+                self.status.set("Playwright đã sẵn sàng")
+                self.submit_muse_web(value)
+            elif event == "playwright_error":
+                self.set_busy(False)
+                self.status.set("Cài Playwright chưa hoàn tất")
+                self.log(value)
+                messagebox.showerror("Cài Playwright", value)
             elif event == "release":
                 self.handle_release(value)
             elif event == "installed":
