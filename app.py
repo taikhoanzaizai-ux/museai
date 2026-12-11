@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 import uuid
 from urllib.parse import urlsplit
@@ -18,7 +19,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 MUSE_URL = "https://muse.ai/"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
@@ -41,6 +42,52 @@ def load_muse_playwright():
             sys.path.insert(0, str(directory))
     from playwright.sync_api import sync_playwright
     return sync_playwright
+
+
+def muse_media_url(url):
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    return (parsed.scheme == "https" and not parsed.username and not parsed.password
+            and (host == "muse.ai" or host.endswith(".muse.ai") or host.endswith(".fbcdn.net")))
+
+
+def save_muse_mp4(target, content):
+    if not 16 <= len(content) <= 128 * 1024 * 1024 or content[4:8] != b"ftyp":
+        return False
+    replace_source(target, content)
+    return True
+
+
+def download_muse_result(page, target):
+    sources = page.get_by_role("log").evaluate_all("""logs => logs.flatMap(log =>
+      [...log.querySelectorAll('video, video source, a[href]')].flatMap(node => {
+        if (node.tagName === 'VIDEO') return [node.currentSrc || node.src].filter(Boolean);
+        if (node.tagName === 'SOURCE') return [node.src].filter(Boolean);
+        const href = node.href || '';
+        const label = [node.download, node.getAttribute('aria-label'), node.textContent].join(' ');
+        return /\\.mp4(?:$|[?#])/i.test(href) || /\\.mp4\\b/i.test(label) ? [href] : [];
+      }))""")
+    for url in dict.fromkeys(reversed(sources)):
+        if not muse_media_url(url):
+            continue
+        response = page.request.get(url, timeout=20000, max_redirects=0)
+        try:
+            if 300 <= response.status < 400:
+                redirect = urllib.parse.urljoin(url, response.headers.get("location", ""))
+                if redirect == url or not muse_media_url(redirect):
+                    continue
+                response.dispose()
+                response = page.request.get(redirect, timeout=20000, max_redirects=0)
+            if not response.ok:
+                continue
+            declared = response.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > 128 * 1024 * 1024:
+                continue
+            if save_muse_mp4(target, response.body()):
+                return True
+        finally:
+            response.dispose()
+    return False
 def fetch_update_file(filename, limit, ref="main"):
     request = urllib.request.Request(
         f"{CONTENTS_URL}{filename}?ref={ref}",
@@ -1106,8 +1153,8 @@ class CardStudio(StudioServices):
         except (ValueError, OSError) as exc:
             messagebox.showerror("Muse.ai", str(exc))
             return
-        if not messagebox.askyesno("Gửi tới Muse.ai", f"Gửi {len(cards)} prompt vào các chat phụ mới "
-                                   f"trong hồ sơ {profile['name']}?"):
+        output = filedialog.askdirectory(title="Chọn thư mục nhận MP4 từ Muse.ai")
+        if not output:
             return
         prefix, ratio = self.prefix.get().strip(), self.ratio.get()
         jobs = [(card, f"Tạo một clip video tỉ lệ {ratio} từ prompt sau. "
@@ -1118,7 +1165,8 @@ class CardStudio(StudioServices):
         self.stop_requested.clear()
         self.set_busy(True)
         self.status.set("Đang mở Muse.ai bằng hồ sơ Edge đã lưu…")
-        threading.Thread(target=self.run_muse_web, args=(sync_playwright, profile_dir, jobs), daemon=True).start()
+        threading.Thread(target=self.run_muse_web,
+                         args=(sync_playwright, profile_dir, jobs, Path(output)), daemon=True).start()
 
     def install_muse_playwright(self, cards):
         try:
@@ -1147,8 +1195,8 @@ class CardStudio(StudioServices):
         except (OSError, ImportError, RuntimeError, subprocess.TimeoutExpired) as exc:
             self.events.put(("playwright_error", str(exc)))
 
-    def run_muse_web(self, playwright, profile_dir, jobs):
-        sent = 0
+    def run_muse_web(self, playwright, profile_dir, jobs, output):
+        saved = 0
         try:
             with playwright() as driver:
                 try:
@@ -1158,45 +1206,70 @@ class CardStudio(StudioServices):
                     raise RuntimeError("Không mở được hồ sơ Edge cho QMG. Nếu hồ sơ này đang mở trong Edge, "
                                        "đóng các cửa sổ của hồ sơ đó trước khi gửi.") from exc
                 try:
-                    page = browser.new_page()
-                    page.goto(MUSE_URL, wait_until="domcontentloaded", timeout=30000)
-                    if urlsplit(page.url).netloc != "muse.ai":
-                        raise RuntimeError("Phiên này cần đăng nhập lại trên Muse.ai.")
                     chat_label = re.compile(r"^(Chats|Đoạn chat)(?:$| )", re.I)
                     new_label = re.compile(r"^(New side chat|Đoạn chat phụ mới)$", re.I)
                     message_label = re.compile(r"^(Message|Nhắn tin)$", re.I)
-                    for index, (card, prompt) in enumerate(jobs, 1):
+                    for offset in range(0, len(jobs), 3):
                         if self.stop_requested.is_set():
                             break
-                        if urlsplit(page.url).netloc != "muse.ai":
-                            raise RuntimeError("Trang đã rời Muse.ai. Dừng gửi.")
-                        new = page.get_by_role("button", name=new_label)
-                        if not new.is_visible():
-                            page.get_by_role("button", name=chat_label).first.click(timeout=12000)
-                        new.click(timeout=12000)
-                        composer = page.get_by_role("textbox", name=message_label).last
-                        composer.fill(prompt, timeout=12000)
-                        # Do not retry a submit automatically when acknowledgement is uncertain.
-                        self.events.put(("card", (card, "Đang gửi Muse.ai", None)))
-                        if urlsplit(page.url).netloc != "muse.ai":
-                            raise RuntimeError("Trang đã rời Muse.ai. Dừng gửi.")
-                        composer.press("Enter", timeout=12000)
-                        try:
-                            page.get_by_role("log").get_by_text(prompt, exact=True).last.wait_for(
-                                state="visible", timeout=15000)
-                        except Exception as exc:
-                            self.events.put(("card", (card, "Chưa xác nhận đã gửi", None)))
-                            raise RuntimeError(f"Card {index}: chưa thấy tin nhắn trong chat. "
-                                               "Kiểm tra Muse.ai trước khi thử lại.") from exc
-                        sent += 1
-                        self.events.put(("card", (card, "Đã gửi Muse.ai", {"chat_url": page.url})))
-                        self.events.put(("log", f"Card {index}: đã gửi trong chat Muse.ai"))
+                        pending = []
+                        for index, (card, prompt) in enumerate(jobs[offset:offset + 3], offset + 1):
+                            if self.stop_requested.is_set():
+                                break
+                            page = browser.new_page()
+                            try:
+                                page.goto(MUSE_URL, wait_until="domcontentloaded", timeout=30000)
+                                if urlsplit(page.url).netloc != "muse.ai":
+                                    raise RuntimeError("Phiên này cần đăng nhập lại trên Muse.ai.")
+                                new = page.get_by_role("button", name=new_label)
+                                if not new.is_visible():
+                                    page.get_by_role("button", name=chat_label).first.click(timeout=12000)
+                                new.click(timeout=12000)
+                                composer = page.get_by_role("textbox", name=message_label).last
+                                marker = f"QMG-{uuid.uuid4().hex[:10]}"
+                                composer.fill(f"{prompt}\n\nMã tham chiếu: {marker}", timeout=12000)
+                                if urlsplit(page.url).netloc != "muse.ai":
+                                    raise RuntimeError("Trang đã rời Muse.ai. Dừng gửi.")
+                                self.events.put(("card", (card, "Đang gửi Muse.ai", None)))
+                                composer.press("Enter", timeout=12000)
+                                page.get_by_role("log").get_by_text(marker, exact=False).first.wait_for(
+                                    state="visible", timeout=15000)
+                            except Exception as exc:
+                                self.events.put(("card", (card, "Chưa xác nhận đã gửi", {"chat_url": page.url})))
+                                self.events.put(("log", f"Card {index}: {exc}; kiểm tra chat trước khi gửi lại."))
+                                page.close()
+                                continue
+                            target = output / f"muse-{index:03d}-{uuid.uuid4().hex[:10]}.mp4"
+                            pending.append((index, card, page, target))
+                            self.events.put(("card", (card, "Đang chờ MP4", {"chat_url": page.url})))
+                        deadline = time.monotonic() + 720
+                        while pending and time.monotonic() < deadline and not self.stop_requested.is_set():
+                            for item in pending[:]:
+                                index, card, page, target = item
+                                try:
+                                    if urlsplit(page.url).netloc != "muse.ai" or not download_muse_result(page, target):
+                                        continue
+                                except Exception:
+                                    continue
+                                saved += 1
+                                result = {"chat_url": page.url, "structuredContent": {"output_path": str(target)}}
+                                self.events.put(("card", (card, "Đã lưu MP4", result)))
+                                self.events.put(("log", f"Card {index}: đã lưu {target.name}"))
+                                page.close()
+                                pending.remove(item)
+                            if pending:
+                                self.stop_requested.wait(4)
+                        for index, card, page, _ in pending:
+                            result = {"chat_url": page.url}
+                            self.events.put(("card", (card, "Chưa nhận được MP4", result)))
+                            self.events.put(("log", f"Card {index}: hãy xem kết quả trong chat Muse.ai."))
+                            page.close()
                 finally:
                     browser.close()
         except Exception as exc:
             self.events.put(("log", f"Muse.ai: {exc}"))
         finally:
-            self.events.put(("status", f"Muse.ai: xác nhận đã gửi {sent}/{len(jobs)} card."))
+            self.events.put(("status", f"Muse.ai: đã lưu {saved}/{len(jobs)} tệp MP4."))
             self.events.put(("idle", None))
 
     def send_cards(self, client, _spec, jobs):
@@ -1250,11 +1323,20 @@ class CardStudio(StudioServices):
         files = output_files(card["result"])
         if files:
             self.button(actions, f"Lưu {len(files)} tệp media", lambda: self.save_media(files), accent=True)
+            if os.name == "nt":
+                self.button(actions, "Phát video" if files[0].suffix.lower() in VIDEO_SUFFIXES else "Mở tệp",
+                            lambda: self.open_media(files[0]))
         area = ttk.Frame(dialog)
         area.pack(fill="both", expand=True)
         text = self.text_box(area)
         text.insert("1.0", content)
         text.configure(state="disabled")
+
+    def open_media(self, path):
+        try:
+            os.startfile(path)
+        except OSError as exc:
+            messagebox.showerror("Mở tệp", str(exc))
 
     def save_media(self, files):
         folder = filedialog.askdirectory(title="Chọn thư mục lưu media")
