@@ -13,6 +13,8 @@
 
 ## Kết nối Muse
 
+Trong **Tài khoản**, dùng **Tạo hồ sơ Muse** để đặt nickname rồi chọn **Mở đăng nhập Muse**. Thao tác mở trang Muse bằng Microsoft Edge với thư mục hồ sơ riêng. Đăng nhập hoặc đăng ký bằng các lựa chọn Muse cung cấp. QMG lưu nickname và mã hồ sơ trên máy, còn Edge quản lý phiên đăng nhập. Hồ sơ Edge của QMG và tài khoản chạy qua NHD MuseAI MCP dùng hai kho riêng.
+
 1. Mở **Cài đặt**, chọn EXE NHD MuseAI hoặc tệp JSON cấu hình MCP stdio. Với EXE, ứng dụng dùng tham số `--mcp`.
 2. Bấm **Đọc công cụ MCP** rồi ánh xạ công cụ và trường tham số thực của từng chế độ. Chỉ các trường đã ánh xạ mới được gửi. Ảnh tham chiếu được gửi dưới dạng đường dẫn tệp cho công cụ có schema phù hợp.
 3. Dùng hộp **Kết quả** để đọc phản hồi hoặc lưu JSON. Khi MCP trả đường dẫn tệp ảnh, audio hoặc video cục bộ đã tồn tại, hộp kết quả cho phép lưu media sang thư mục khác. Phản hồi chỉ chứa mã tác vụ không được tính là có tệp đầu ra.
