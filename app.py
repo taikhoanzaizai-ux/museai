@@ -4,17 +4,20 @@ import base64
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import urllib.request
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
 
@@ -89,15 +92,18 @@ class MuseClient:
         if not server or not server.get("command"):
             raise ValueError("Cấu hình cần một máy chủ MCP stdio có command.")
         self.inbox = queue.Queue()
+        self.home_startup_error = False
+        self.diagnostics_finished = threading.Event()
         self.sequence = 0
         self.process = subprocess.Popen(
             [server["command"], *server.get("args", [])],
             cwd=server.get("cwd") or path.parent,
             env={**os.environ, **server.get("env", {})},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        threading.Thread(target=self.read_diagnostics, daemon=True).start()
         threading.Thread(target=self.read_messages, daemon=True).start()
         try:
             self.request("initialize", {
@@ -122,6 +128,14 @@ class MuseClient:
         finally:
             self.inbox.put(None)
 
+    def read_diagnostics(self):
+        try:
+            for line in self.process.stderr:
+                if "couldn't runtime expand spec '{HOME}'" in line:
+                    self.home_startup_error = True
+        finally:
+            self.diagnostics_finished.set()
+
     def send(self, payload):
         self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **payload}) + "\n")
         self.process.stdin.flush()
@@ -139,7 +153,10 @@ class MuseClient:
             except queue.Empty:
                 raise TimeoutError("MCP hết thời gian chờ. Kiểm tra trạng thái job trước khi gửi lại.") from None
             if response is None:
-                raise ConnectionError("Máy chủ MCP đã đóng kết nối.")
+                self.diagnostics_finished.wait(timeout=1)
+                if self.home_startup_error:
+                    raise ConnectionError("NHD MuseAI không khởi động được vì Windows không cấp được thư mục hồ sơ {HOME}.")
+                raise ConnectionError(f"Máy chủ MCP đã đóng kết nối (mã thoát: {self.process.poll()}).")
             if "method" in response and "id" in response:
                 self.send({"id": response["id"], "error": {
                     "code": -32601, "message": "Method not supported by this client",
@@ -259,6 +276,7 @@ PAGES = {
 CARD_MODES = ("text", "image", "character", "still", "youtube", "voice")
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
+MEDIA_SUFFIXES = IMAGE_SUFFIXES | VIDEO_SUFFIXES | {".wav", ".mp3", ".m4a", ".flac"}
 
 
 def new_card(mode, prompt="", files=()):
@@ -272,6 +290,44 @@ def write_project(path, data):
 def available_fields(tool, schema_type):
     return [key for key, schema in tool.get("inputSchema", {}).get("properties", {}).items()
             if isinstance(schema, dict) and schema.get("type") in (None, schema_type)]
+
+
+def output_files(response):
+    """Read explicit local media references from MCP results."""
+    if not isinstance(response, dict) or response.get("isError"):
+        return []
+    candidates = []
+    structured = response.get("structuredContent")
+    if isinstance(structured, dict):
+        for key in ("output_path", "file_path", "path", "outputs", "files"):
+            value = structured.get(key)
+            candidates.extend(value if isinstance(value, list) else [value])
+    for item in response.get("content", []):
+        if isinstance(item, dict) and item.get("type") in ("resource", "resource_link"):
+            resource = item.get("resource", item)
+            if isinstance(resource, dict):
+                candidates.append(resource.get("uri"))
+    paths = []
+    for value in candidates:
+        if isinstance(value, dict):
+            value = value.get("path") or value.get("uri")
+        if not isinstance(value, str):
+            continue
+        if value.startswith("file:"):
+            uri = urlsplit(value)
+            if uri.netloc not in ("", "localhost"):
+                continue
+            value = url2pathname(uri.path)
+        path = Path(value)
+        if (not path.is_absolute() or path.suffix.lower() not in MEDIA_SUFFIXES
+                or str(path).startswith(("\\\\", "//")) or path in paths):
+            continue
+        try:
+            if path.is_file() and path.stat().st_size > 0:
+                paths.append(path)
+        except (OSError, ValueError):
+            continue
+    return paths
 
 
 def card_arguments(card, binding, tool, options):
@@ -807,7 +863,9 @@ class CardStudio(StudioServices):
                 self.events.put(("card", (card, "Chưa xác định kết quả", None)))
                 raise RuntimeError(f"Card {index}: {exc}") from exc
             failed = response.get("isError")
-            self.events.put(("card", (card, "Muse báo lỗi" if failed else "Muse đã phản hồi", response)))
+            files = output_files(response)
+            state = "Muse báo lỗi" if failed else (f"Có {len(files)} tệp đầu ra" if files else "Muse đã phản hồi")
+            self.events.put(("card", (card, state, response)))
             self.events.put(("log", f"Card {index}: {name} · {'Lỗi' if failed else 'Đã phản hồi'}"))
             if failed:
                 self.events.put(("status", "Đã dừng hàng đợi tại card báo lỗi"))
@@ -822,12 +880,43 @@ class CardStudio(StudioServices):
         dialog.title("Phản hồi Muse")
         dialog.geometry("720x460")
         content = json.dumps(card["result"], ensure_ascii=False, indent=2)
-        self.button(dialog, "Lưu phản hồi JSON", lambda: self.save_response(card["result"]))
+        actions = ttk.Frame(dialog)
+        actions.pack(fill="x", padx=8, pady=5)
+        self.button(actions, "Lưu phản hồi JSON", lambda: self.save_response(card["result"]))
+        files = output_files(card["result"])
+        if files:
+            self.button(actions, f"Lưu {len(files)} tệp media", lambda: self.save_media(files), accent=True)
         area = ttk.Frame(dialog)
         area.pack(fill="both", expand=True)
         text = self.text_box(area)
         text.insert("1.0", content)
         text.configure(state="disabled")
+
+    def save_media(self, files):
+        folder = filedialog.askdirectory(title="Chọn thư mục lưu media")
+        if not folder:
+            return
+        count = 0
+        for source in files:
+            target = Path(folder) / source.name
+            try:
+                if source.resolve() == target.resolve():
+                    continue
+                with target.open("xb") as output:
+                    try:
+                        with source.open("rb") as content:
+                            shutil.copyfileobj(content, output)
+                    except OSError:
+                        output.close()
+                        target.unlink(missing_ok=True)
+                        raise
+                count += 1
+            except FileExistsError:
+                self.log(f"Đã có tệp: {target.name}")
+            except OSError as exc:
+                messagebox.showerror("Lưu media", str(exc))
+                return
+        self.status.set(f"Đã sao chép {count} tệp media")
 
     def save_response(self, response):
         filename = filedialog.asksaveasfilename(defaultextension=".json")
