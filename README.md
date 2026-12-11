@@ -15,7 +15,7 @@
 
 1. Mở **Cài đặt**, chọn EXE NHD MuseAI hoặc tệp JSON cấu hình MCP stdio. Với EXE, ứng dụng dùng tham số `--mcp`.
 2. Bấm **Đọc công cụ MCP** rồi ánh xạ công cụ và trường tham số thực của từng chế độ. Chỉ các trường đã ánh xạ mới được gửi. Ảnh tham chiếu được gửi dưới dạng đường dẫn tệp cho công cụ có schema phù hợp.
-3. Dùng hộp **Kết quả** để đọc phản hồi hoặc lưu JSON. Trạng thái Muse phản hồi xác nhận có kết quả MCP, còn trạng thái render và nội dung phụ thuộc công cụ.
+3. Dùng hộp **Kết quả** để đọc phản hồi hoặc lưu JSON. Khi MCP trả đường dẫn tệp ảnh, audio hoặc video cục bộ đã tồn tại, hộp kết quả cho phép lưu media sang thư mục khác. Phản hồi chỉ chứa mã tác vụ không được tính là có tệp đầu ra.
 
 Ứng dụng hỗ trợ mở dự án QMG cũ chỉ chứa prompt. Dự án hiện tại lưu các card, ảnh tham chiếu và tùy chọn. Hiện chưa hỗ trợ nhập định dạng dự án NHD, tải hoặc ghép thành phẩm tự động, clone giọng, quản lý phiên tài khoản hoặc điều phối proxy. Ánh xạ MCP được giữ trong phiên đang chạy.
 
