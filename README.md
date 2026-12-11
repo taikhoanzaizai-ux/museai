@@ -11,7 +11,11 @@
 - **Upscale** dùng FFmpeg để đổi kích thước video theo khung hình gốc, với các mức 1080p, 2K và 4K. Chọn riêng thư mục nguồn và thư mục lưu.
 - **Tài khoản** đọc được danh sách nếu máy chủ công bố công cụ tương thích. Proxy vận hành trong Muse. Nhật ký QMG có thể xuất TXT.
 
-## Kết nối Muse
+## Tạo video trực tiếp trong QMG
+
+Mở **Cài đặt → Tạo video trực tiếp · Gemini Omni** và nhập Gemini API key từ dự án được cấp quyền tạo video. **Văn bản → Video** và **Ảnh → Video** gửi trực tiếp đến Google qua Gemini Interactions API, tối đa ba card đồng thời. Chọn 9:16 hoặc 16:9, một đầu ra mỗi card và thư mục nhận MP4. Google có thể tính phí. QMG dùng key trong phiên hoặc đọc biến `GEMINI_API_KEY` và không ghi key vào dự án.
+
+## Kết nối Muse cho các màn còn lại
 
 Trong **Tài khoản**, dùng **Tạo hồ sơ Muse** để đặt nickname rồi chọn **Mở đăng nhập Muse**. Thao tác mở trang Muse bằng Microsoft Edge với thư mục hồ sơ riêng. Đăng nhập hoặc đăng ký bằng các lựa chọn Muse cung cấp. QMG lưu nickname và mã hồ sơ trên máy, còn Edge quản lý phiên đăng nhập. Hồ sơ Edge của QMG và tài khoản chạy qua NHD MuseAI MCP dùng hai kho riêng.
 
@@ -23,6 +27,6 @@ Trong **Tài khoản**, dùng **Tạo hồ sơ Muse** để đặt nickname rồ
 
 ## Update qua GitHub
 
-Bấm **Update qua GitHub** ở thanh bên. Nếu đồng ý cài, ứng dụng tải đúng `app.py` từ commit trong `update.json`, kiểm tra SHA-256 và cú pháp Python, giữ `app.py.bak` rồi thay mã nguồn. Lưu dự án và mở lại ứng dụng để chạy bản mới.
+Bấm **Update qua GitHub** ở thanh bên. Nếu đồng ý cài, ứng dụng tải đúng `app.py` từ commit trong `update.json`, kiểm tra SHA-256 và cú pháp Python, giữ `app.py.bak` rồi thay mã nguồn. Ứng dụng lưu các card đang soạn và tự mở lại sau khi cập nhật.
 
 Khi phát hành, tăng `VERSION` và đưa `app.py` lên nhánh `main`. Sau đó cập nhật `update.json` với `version`, `commit` và `sha256` của đúng tệp tại commit đó.
