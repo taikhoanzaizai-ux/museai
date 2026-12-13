@@ -19,7 +19,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 MUSE_URL = "https://muse.ai/"
 MG_MUSE_ROOT = Path(r"D:\Codex\Quân Muse\TOOL MUSE - AUTO TẠO VIDEO TỪ SKILL\MG_MUSE")
 REPOSITORY = "taikhoanzaizai-ux/museai"
@@ -45,50 +45,6 @@ def load_muse_playwright():
     return sync_playwright
 
 
-def muse_media_url(url):
-    parsed = urlsplit(url)
-    host = parsed.hostname or ""
-    return (parsed.scheme == "https" and not parsed.username and not parsed.password
-            and (host == "muse.ai" or host.endswith(".muse.ai") or host.endswith(".fbcdn.net")))
-
-
-def save_muse_mp4(target, content):
-    if not 16 <= len(content) <= 128 * 1024 * 1024 or content[4:8] != b"ftyp":
-        return False
-    replace_source(target, content)
-    return True
-
-
-def download_muse_result(page, target):
-    sources = page.get_by_role("log").evaluate_all("""logs => logs.flatMap(log =>
-      [...log.querySelectorAll('video, video source, a[href]')].flatMap(node => {
-        if (node.tagName === 'VIDEO') return [node.currentSrc || node.src].filter(Boolean);
-        if (node.tagName === 'SOURCE') return [node.src].filter(Boolean);
-        const href = node.href || '';
-        const label = [node.download, node.getAttribute('aria-label'), node.textContent].join(' ');
-        return /\\.mp4(?:$|[?#])/i.test(href) || /\\.mp4\\b/i.test(label) ? [href] : [];
-      }))""")
-    for url in dict.fromkeys(reversed(sources)):
-        if not muse_media_url(url):
-            continue
-        response = page.request.get(url, timeout=20000, max_redirects=0)
-        try:
-            if 300 <= response.status < 400:
-                redirect = urllib.parse.urljoin(url, response.headers.get("location", ""))
-                if redirect == url or not muse_media_url(redirect):
-                    continue
-                response.dispose()
-                response = page.request.get(redirect, timeout=20000, max_redirects=0)
-            if not response.ok:
-                continue
-            declared = response.headers.get("content-length", "")
-            if declared.isdigit() and int(declared) > 128 * 1024 * 1024:
-                continue
-            if save_muse_mp4(target, response.body()):
-                return True
-        finally:
-            response.dispose()
-    return False
 def fetch_update_file(filename, limit, ref="main"):
     request = urllib.request.Request(
         f"{CONTENTS_URL}{filename}?ref={ref}",
@@ -144,28 +100,15 @@ def install_update(release, target):
 
 
 class MuseClient:
-    def __init__(self, config_path):
-        if isinstance(config_path, tuple):
-            command, *args = config_path
-            path = Path(command)
-            server = {"command": command, "args": args}
-        else:
-            path = Path(config_path)
-            config = json.loads(path.read_text(encoding="utf-8-sig"))
-            servers = config.get("mcpServers", {})
-            server = servers.get("mg-muse") or servers.get("nhd-museai")
-            if server is None and len(servers) == 1:
-                server = next(iter(servers.values()))
-        if not server or not server.get("command"):
-            raise ValueError("Cấu hình cần một máy chủ MCP stdio có command.")
+    def __init__(self, command_spec):
+        command, *args = command_spec
         self.inbox = queue.Queue()
         self.home_startup_error = False
         self.diagnostics_finished = threading.Event()
         self.sequence = 0
         self.process = subprocess.Popen(
-            [server["command"], *server.get("args", [])],
-            cwd=server.get("cwd") or path.parent,
-            env={**os.environ, **server.get("env", {})},
+            [command, *args],
+            cwd=Path(command).parent,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -222,7 +165,7 @@ class MuseClient:
             if response is None:
                 self.diagnostics_finished.wait(timeout=1)
                 if self.home_startup_error:
-                    raise ConnectionError("NHD MuseAI không khởi động được vì Windows không cấp được thư mục hồ sơ {HOME}.")
+                    raise ConnectionError("Cầu MCP không khởi động được vì Windows không cấp được thư mục hồ sơ {HOME}.")
                 raise ConnectionError(f"Máy chủ MCP đã đóng kết nối (mã thoát: {self.process.poll()}).")
             if "method" in response and "id" in response:
                 self.send({"id": response["id"], "error": {
@@ -321,10 +264,6 @@ class StudioServices:
             finally:
                 self.events.put(("idle", None))
 
-    def read_tools(self, client, path):
-        entries = client.tools()
-        self.events.put(("tools", (path, entries)))
-        self.events.put(("status", f"Đã đọc {len(entries)} công cụ MCP"))
 
     def log(self, text):
         self.results.configure(state="normal")
@@ -340,7 +279,7 @@ PAGES = {
     "text": "Văn bản → Video", "image": "Ảnh → Video",
     "character": "Video đồng nhất", "still": "Ảnh theo kịch bản",
     "workflow": "Workflow", "youtube": "Kịch bản YouTube",
-    "voice": "Voice Studio", "accounts": "Tài khoản", "proxy": "Quản lý Proxy",
+    "voice": "Voice Studio", "accounts": "Tài khoản",
     "upscale": "Upscale", "settings": "Cài đặt",
 }
 CARD_MODES = ("text", "image", "character", "still", "youtube", "voice")
@@ -410,90 +349,6 @@ class MuseProfiles:
         subprocess.Popen([str(browser), f"--user-data-dir={user_data.resolve()}", "--new-window", MUSE_URL])
 
 
-def available_fields(tool, schema_type):
-    return [key for key, schema in tool.get("inputSchema", {}).get("properties", {}).items()
-            if isinstance(schema, dict) and schema.get("type") in (None, schema_type)]
-
-
-def resolve_input(schema, root):
-    ref = schema.get("$ref", "")
-    seen = set()
-    while ref.startswith("#/$defs/") and ref not in seen:
-        seen.add(ref)
-        name = ref.split("/")[-1].replace("~1", "/").replace("~0", "~")
-        target = root.get("$defs", {}).get(name)
-        if not isinstance(target, dict):
-            break
-        schema = {**target, **{key: value for key, value in schema.items() if key != "$ref"}}
-        ref = schema.get("$ref", "")
-    return schema
-
-
-def input_fields(schema, prefix="", root=None, depth=0):
-    if depth > 12:
-        return
-    root = schema if root is None else root
-    for key, field in schema.get("properties", {}).items():
-        if not isinstance(field, dict):
-            continue
-        field = resolve_input(field, root)
-        path = prefix + key
-        yield path, field
-        if isinstance(field.get("properties"), dict):
-            yield from input_fields(field, path + ".", root, depth + 1)
-        if isinstance(field.get("items"), dict):
-            item = resolve_input(field["items"], root)
-            yield from input_fields(item, path + "[].", root, depth + 1)
-
-
-def assign_input(target, path, value):
-    parts = path.split(".")
-    for part in parts[:-1]:
-        if part.endswith("[]"):
-            rows = target.setdefault(part[:-2], [{}])
-            if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
-                raise ValueError(f"Ánh xạ {path} cần đúng một card trong tham số JSON.")
-            target = rows[0]
-        else:
-            target = target.setdefault(part, {})
-            if not isinstance(target, dict):
-                raise ValueError(f"Tham số {part} phải là JSON object.")
-    if parts[-1] in target:
-        raise ValueError(f"Tham số {path} đã có trong JSON bổ sung.")
-    target[parts[-1]] = value
-
-
-def missing_inputs(schema, value, prefix="", root=None):
-    root = schema if root is None else root
-    schema = resolve_input(schema, root)
-    if isinstance(value, dict):
-        missing = [prefix + key for key in schema.get("required", []) if key not in value]
-        for key, child in schema.get("properties", {}).items():
-            if key in value and isinstance(child, dict):
-                missing.extend(missing_inputs(child, value[key], prefix + key + ".", root))
-        return missing
-    if isinstance(value, list) and isinstance(schema.get("items"), dict):
-        return [key for index, item in enumerate(value)
-                for key in missing_inputs(schema["items"], item, f"{prefix}[{index}].", root)]
-    return []
-
-
-def nhd_card_binding(mode, tool):
-    fields = dict(input_fields(tool.get("inputSchema", {})))
-    modes = {"text": "text-to-video", "image": "image-to-video",
-             "character": "consistent-video", "still": "story-image"}
-    if not tool.get("name") == "tao_card" or mode not in modes:
-        return None
-    if not {"man", "cards[].prompt", "chay"} <= fields.keys():
-        return None
-    if modes[mode] not in fields["man"].get("enum", []):
-        return None
-    return ("tao_card", "cards[].prompt",
-            "cards[].anh" if mode != "text" and "cards[].anh" in fields else "",
-            "ty_le" if "ty_le" in fields else "", "",
-            json.dumps({"man": modes[mode], "chay": True}))
-
-
 def output_files(response):
     """Read explicit local media references from MCP results."""
     if not isinstance(response, dict) or response.get("isError"):
@@ -532,72 +387,23 @@ def output_files(response):
     return paths
 
 
-def card_arguments(card, binding, tool, options):
-    name, prompt_key, file_key, ratio_key, count_key, extra = binding
-    schema = tool.get("inputSchema", {})
-    props = dict(input_fields(schema))
-    arguments = json.loads(extra)
-    if not isinstance(arguments, dict):
-        raise ValueError("Tham số bổ sung phải là JSON object.")
-    for key in (prompt_key, file_key, ratio_key, count_key):
-        if key and key not in props:
-            raise ValueError(f"Máy chủ không công bố trường {key}. Kiểm tra ánh xạ MCP.")
-    keys = [key for key in (prompt_key, file_key, ratio_key, count_key) if key]
-    if not prompt_key or len(keys) != len(set(keys)) or any(key in arguments for key in keys):
-        raise ValueError("Chọn trường prompt và ánh xạ từng tham số một lần.")
-    if card["mode"] == "image" and len(card["files"]) != 1:
-        raise ValueError("Card Ảnh → Video cần đúng một ảnh nguồn.")
-    if card["files"] and not file_key:
-        raise ValueError("Chưa ánh xạ trường ảnh tham chiếu trong Cài đặt.")
-    prefix, ratio, count = options
-    assign_input(arguments, prompt_key, " ".join(part for part in (prefix.strip(), card["prompt"].strip()) if part))
-    if file_key and card["files"]:
-        if any(not Path(path).is_file() for path in card["files"]):
-            raise ValueError("Ít nhất một ảnh tham chiếu không còn tồn tại.")
-        files = card["files"]
-        if props.get(file_key, {}).get("type") == "string":
-            if len(files) != 1:
-                raise ValueError("Công cụ này chỉ nhận một ảnh tham chiếu.")
-            files = files[0]
-        assign_input(arguments, file_key, files)
-    if ratio_key:
-        assign_input(arguments, ratio_key, ratio)
-    if count_key:
-        value = str(count) if props[count_key].get("type") == "string" else count
-        assign_input(arguments, count_key, value)
-    missing = missing_inputs(schema, arguments)
-    if missing:
-        raise ValueError("Thiếu tham số MCP: " + ", ".join(missing))
-    return name, arguments
-
-
 class CardStudio(StudioServices):
     def __init__(self, root):
         self.root = root
         self.events = queue.Queue()
-        self.tools = {}
-        self.connected_config = None
         self.running = False
         self.update_installed = False
         self.stop_requested = threading.Event()
-        self.config = tk.StringVar()
-        self.exe = tk.StringVar()
-        default_exe = Path(r"D:\Codex\Muse\NHDMuseAI-v2.0.1.exe")
-        if default_exe.is_file():
-            self.exe.set(str(default_exe))
         self.status = tk.StringVar(value="Chưa kết nối Muse")
         self.prefix = tk.StringVar()
         self.ratio = tk.StringVar(value="9:16")
         self.count = tk.IntVar(value=1)
-        self.mapping_mode = tk.StringVar(value="text")
-        self.bindings = {}
-        self.mapping = [tk.StringVar() for _ in range(5)] + [tk.StringVar(value="{}")]
-        self.binding_boxes = []
         self.references = []
         self.video_sources = []
         self.resolution = tk.StringVar(value="1080p")
         self.speech_rate = tk.IntVar(value=0)
-        self.ffmpeg = tk.StringVar(value=r"D:\Codex\Muse\ffmpeg\bin\ffmpeg.exe")
+        self.ffmpeg = tk.StringVar(value=str(MG_MUSE_ROOT / "bin" / "ffmpeg.exe"))
+        self.ffprobe = tk.StringVar(value=shutil.which("ffprobe") or "")
         self.page = "overview"
         self.media_dirs = []
         self.merge_sources = []
@@ -610,7 +416,6 @@ class CardStudio(StudioServices):
         self.muse_profiles = MuseProfiles(portable_accounts if portable_accounts.is_dir() else local_accounts)
         mg_bridge = MG_MUSE_ROOT / "bin" / "mg-mcp-bridge.exe"
         self.mg_bridge = tk.StringVar(value=str(mg_bridge))
-        self.use_mg = tk.BooleanVar(value=mg_bridge.is_file())
         self.mg_skill = tk.StringVar()
         self.mg_topic = tk.StringVar()
         self.mg_duration = tk.IntVar(value=60)
@@ -664,7 +469,7 @@ class CardStudio(StudioServices):
             ("SẢN XUẤT", ("overview", "text", "image", "character", "still", "workflow", "mg")),
             ("THƯ VIỆN", ("assets", "media", "merge")),
             ("CÔNG CỤ", ("youtube", "voice", "upscale")),
-            ("KẾT NỐI", ("accounts", "proxy", "settings")),
+            ("KẾT NỐI", ("accounts", "settings")),
         ]:
             tk.Label(side, text=heading, anchor="w", padx=19, pady=4, bg="#14233b",
                      fg="#abc2e3", font=("Segoe UI", 8, "bold")).pack(fill="x", pady=(8, 0))
@@ -726,9 +531,6 @@ class CardStudio(StudioServices):
             self.build_upscale()
         elif page == "accounts":
             self.build_accounts()
-        else:
-            ttk.Label(self.body, text="Proxy tùy chọn do người dùng cấu hình trong ứng dụng Muse.").pack(anchor="w")
-            self.button(self.body, "Cấu hình kết nối MCP", lambda: self.show_page("settings"))
         self.set_busy(self.running)
 
     def build_overview(self):
@@ -883,14 +685,10 @@ class CardStudio(StudioServices):
     def start_merge(self):
         if self.running or not self.merge_sources:
             return
-        ffmpeg = MG_MUSE_ROOT / "bin" / "ffmpeg.exe"
-        if not ffmpeg.is_file():
-            ffmpeg = Path(self.ffmpeg.get())
-        ffprobe = ffmpeg.with_name("ffprobe.exe")
-        if not ffprobe.is_file():
-            ffprobe = Path(self.ffmpeg.get()).with_name("ffprobe.exe")
+        ffmpeg = Path(self.ffmpeg.get())
+        ffprobe = Path(self.ffprobe.get()) if self.ffprobe.get().strip() else ffmpeg.with_name("ffprobe.exe")
         if not ffmpeg.is_file() or not ffprobe.is_file():
-            messagebox.showerror("Ghép clip", "Cần FFmpeg và FFprobe. Kiểm tra đường dẫn trong mục Upscale.")
+            messagebox.showerror("Ghép clip", "Cần FFmpeg và FFprobe. Kiểm tra đường dẫn trong mục Cài đặt.")
             return
         path = filedialog.asksaveasfilename(defaultextension=".mp4", filetypes=[("Video MP4", "*.mp4")])
         if path:
@@ -949,8 +747,9 @@ class CardStudio(StudioServices):
     def build_board(self):
         toolbar = ttk.Frame(self.body)
         toolbar.pack(fill="x")
-        self.submit = self.button(toolbar, "Chạy tất cả", lambda: self.submit_cards(), accent=True)
-        self.stop_button = self.button(toolbar, "Dừng sau tác vụ", self.stop_requested.set)
+        if self.page not in ("voice", "youtube"):
+            self.submit = self.button(toolbar, "Chạy tất cả", lambda: self.submit_cards(), accent=True)
+            self.stop_button = self.button(toolbar, "Dừng sau tác vụ", self.stop_requested.set)
         self.button(toolbar, "Nhập prompt", self.import_prompts)
         self.button(toolbar, "Thêm card", self.add_card)
         if self.page == "image":
@@ -961,9 +760,9 @@ class CardStudio(StudioServices):
         project.pack(fill="x", pady=(5, 0))
         self.button(project, "Mở dự án", self.load_project, side="right")
         self.button(project, "Lưu dự án", self.save_project, side="right")
-        uses_bridge = self.use_mg.get() and self.page in ("text", "image", "character", "still")
+        uses_bridge = self.page in ("text", "image", "character", "still", "workflow")
         if self.page in ("text", "image", "character", "still"):
-            ttk.Label(project, text="Nguồn tạo: MG Muse" if uses_bridge else "Nguồn tạo: Muse",
+            ttk.Label(project, text="Nguồn tạo: MG Muse",
                       style="Muted.TLabel").pack(side="left")
             self.button(project, "Cấu hình MG Muse", lambda: self.show_page("mg"))
         options = ttk.Frame(self.body)
@@ -983,7 +782,7 @@ class CardStudio(StudioServices):
         self.button(options, "Xóa card", self.clear_board, side="right")
         if self.page == "workflow":
             self.flow_type = tk.StringVar(value=PAGES["text"])
-            ttk.Combobox(options, textvariable=self.flow_type, values=[PAGES[k] for k in CARD_MODES],
+            ttk.Combobox(options, textvariable=self.flow_type, values=[PAGES[k] for k in ("text", "image", "character", "still")],
                          width=20, state="readonly").pack(side="right")
         if self.page == "voice":
             self.button(options, "Xuất WAV bằng giọng Windows", self.export_voice, accent=True)
@@ -1041,7 +840,8 @@ class CardStudio(StudioServices):
             output.pack(fill="x", pady=(10, 0))
             actions = ttk.Frame(frame, style="Card.TFrame")
             actions.pack(fill="x", pady=(5, 0))
-            self.button(actions, "Tạo", lambda c=card: self.submit_cards(c), accent=True)
+            if card["mode"] in ("text", "image", "character", "still"):
+                self.button(actions, "Tạo", lambda c=card: self.submit_cards(c), accent=True)
             self.button(actions, "Kết quả", lambda c=card: self.show_result(c))
             self.button_row(frame, [
                 ("↑", lambda c=card: self.edit_card(c, -1)), ("↓", lambda c=card: self.edit_card(c, 1)),
@@ -1206,7 +1006,7 @@ class CardStudio(StudioServices):
             with tempfile.NamedTemporaryFile(prefix="qmg-muse-restart-", suffix=".json", delete=False) as file:
                 draft = Path(file.name)
             write_project(draft, {"project": self.project_snapshot(), "page": self.page,
-                                  "exe": self.exe.get(), "config": self.config.get()})
+                                  "mg_bridge": self.mg_bridge.get(), "ffmpeg": self.ffmpeg.get(), "ffprobe": self.ffprobe.get()})
             subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--resume-update", str(draft)])
         except (OSError, ValueError, tk.TclError) as exc:
             if draft is not None:
@@ -1226,46 +1026,23 @@ class CardStudio(StudioServices):
         page = state.get("page")
         if page in PAGES:
             self.page = page
-        self.exe.set(state.get("exe", self.exe.get()))
-        self.config.set(state.get("config", ""))
+        for key, variable in (("mg_bridge", self.mg_bridge), ("ffmpeg", self.ffmpeg), ("ffprobe", self.ffprobe)):
+            if isinstance(state.get(key), str):
+                variable.set(state[key])
         self.apply_project(state["project"])
         draft.unlink()
         self.status.set(f"Đã cập nhật lên {VERSION} và khôi phục các card đang soạn.")
 
     def build_settings(self):
-        for label, variable, chooser in (
-            ("NHD MuseAI EXE", self.exe, lambda: self.pick_path(self.exe, "*.exe")),
-            ("Hoặc cấu hình MCP JSON", self.config, lambda: self.pick_path(self.config, "*.json")),
-        ):
+        for label, variable in (("Cầu MG MUSE", self.mg_bridge), ("FFmpeg", self.ffmpeg), ("FFprobe", self.ffprobe)):
             row = ttk.Frame(self.body)
-            row.pack(fill="x", pady=4)
-            ttk.Label(row, text=label, width=24).pack(side="left")
+            row.pack(fill="x", pady=6)
+            ttk.Label(row, text=label, width=16).pack(side="left")
             ttk.Entry(row, textvariable=variable).pack(side="left", fill="x", expand=True, padx=7)
-            self.button(row, "Chọn tệp", chooser)
-        self.discover_button = self.button(self.body, "Đọc công cụ MCP", self.discover, accent=True)
-        form = ttk.LabelFrame(self.body, text="Ánh xạ tham số theo từng màn", padding=10)
-        form.pack(fill="x", pady=10)
-        mode_box = ttk.Combobox(form, textvariable=self.mapping_mode, values=CARD_MODES, state="readonly")
-        mode_box.pack(fill="x")
-        mode_box.bind("<<ComboboxSelected>>", lambda _: self.load_binding())
-        self.binding_boxes = []
-        for index, (label, variable) in enumerate(zip(
-            ("Tên công cụ", "Prompt", "Ảnh", "Tỷ lệ", "Số đầu ra", "Tham số bổ sung (JSON)"), self.mapping,
-        )):
-            row = ttk.Frame(form)
-            row.pack(fill="x", pady=4)
-            ttk.Label(row, text=label, width=24).pack(side="left")
-            if index < 5:
-                box = ttk.Combobox(row, textvariable=variable, state="readonly")
-                box.pack(fill="x")
-                self.binding_boxes.append(box)
-                if index == 0:
-                    box.bind("<<ComboboxSelected>>", lambda _: self.suggest_muse_fields())
-            else:
-                ttk.Entry(row, textvariable=variable).pack(fill="x")
-        self.button(form, "Lưu ánh xạ cho màn này", self.save_binding, accent=True)
-        self.button(form, "Xem cấu trúc công cụ", self.show_tool_schema)
-        self.load_binding()
+            self.button(row, "Chọn tệp", lambda v=variable: self.pick_path(v, "*.exe"))
+        self.discover_button = self.button(self.body, "Kiểm tra kết nối MG Muse",
+                                           lambda: self.mg_action("mg_muse_system_status", {}), accent=True)
+        self.button(self.body, "Mở mục MG Muse · Skill", lambda: self.show_page("mg"))
 
     def pick_path(self, variable, extension):
         if not self.running:
@@ -1273,22 +1050,6 @@ class CardStudio(StudioServices):
             if path:
                 variable.set(path)
 
-    def spec(self):
-        if self.config.get().strip():
-            return self.config.get().strip()
-        exe = Path(self.exe.get().strip())
-        if not exe.is_file():
-            raise ValueError("Chọn file NHD MuseAI EXE hoặc cấu hình MCP JSON trong Cài đặt.")
-        return (str(exe.resolve()), "--mcp")
-
-    def discover(self):
-        try:
-            spec = self.spec()
-        except ValueError as exc:
-            messagebox.showerror("Kết nối Muse", str(exc))
-            return
-        if messagebox.askyesno("Kết nối Muse", "Khởi động máy chủ MCP từ đường dẫn đã chọn?"):
-            self.start_card_job(spec, self.read_tools)
 
     def start_card_job(self, spec, action, *args):
         if self.running:
@@ -1298,117 +1059,20 @@ class CardStudio(StudioServices):
         self.status.set("Đang kết nối Muse…")
         threading.Thread(target=self.worker, args=(spec, action, args), daemon=True).start()
 
-    def set_tools(self, entries):
-        self.tools = {entry["name"]: entry for entry in entries}
-        for mode in CARD_MODES:
-            binding = nhd_card_binding(mode, self.tools.get("tao_card", {}))
-            if binding and (mode not in self.bindings or
-                            self.bindings[mode][0] == "tao_card" and self.bindings[mode][1] != binding[1]):
-                self.bindings[mode] = binding
-        if self.page == "settings":
-            self.load_binding()
-
-    def load_binding(self):
-        for variable, value in zip(self.mapping, self.bindings.get(self.mapping_mode.get(), ("", "", "", "", "", "{}"))):
-            variable.set(value)
-        self.refresh_binding_fields()
-
-    def refresh_binding_fields(self):
-        if self.page != "settings" or not self.binding_boxes:
-            return
-        self.binding_boxes[0].configure(values=list(self.tools))
-        tool = self.tools.get(self.mapping[0].get(), {})
-        props = dict(input_fields(tool.get("inputSchema", {})))
-        fields = (
-            [key for key, field in props.items() if field.get("type") in (None, "string")],
-            [key for key, field in props.items() if field.get("type") in ("string", "array")],
-            [key for key, field in props.items() if field.get("type") in (None, "string")],
-            [key for key, field in props.items() if field.get("type") in ("integer", "number") or
-             (field.get("type") == "string" and key.split(".")[-1] in ("so_anh", "so_dau_ra"))],
-        )
-        for box, values in zip(self.binding_boxes[1:], fields):
-            box.configure(values=["", *values])
-
-    def suggest_muse_fields(self):
-        self.refresh_binding_fields()
-        tool = self.tools.get(self.mapping[0].get(), {})
-        binding = nhd_card_binding(self.mapping_mode.get(), tool)
-        if binding:
-            for variable, value in zip(self.mapping, binding):
-                variable.set(value)
-            return
-        fields = dict(input_fields(tool.get("inputSchema", {})))
-        prompt_names = {"prompt", "noi_dung", "text_prompt"}
-        prompts = [key for key, field in fields.items() if field.get("type") in (None, "string")
-                   and key.split(".")[-1] in prompt_names]
-        self.mapping[1].set(prompts[0] if len(prompts) == 1 else "")
-        self.mapping[2].set("")
-        self.mapping[3].set("ty_le" if "ty_le" in fields else "")
-        self.mapping[4].set("")
-        if tool.get("name") == "tao_card" and self.mapping_mode.get() == "text":
-            choices = fields.get("man", {}).get("enum", [])
-            text_modes = {"text", "text_to_video", "text2video", "t2v", "van_ban_video", "van_ban_sang_video"}
-            matches = [value for value in choices if isinstance(value, str) and value.casefold() in text_modes]
-            if len(matches) == 1 and self.mapping[5].get().strip() == "{}":
-                self.mapping[5].set(json.dumps({"man": matches[0]}, ensure_ascii=False))
-
-    def show_tool_schema(self):
-        tool = self.tools.get(self.mapping[0].get())
-        if tool is None:
-            messagebox.showinfo("Cấu trúc MCP", "Chọn tên công cụ trước.")
-            return
-        self.show_result({"result": tool})
-
-    def save_binding(self):
-        values = tuple(variable.get() for variable in self.mapping)
-        try:
-            if not isinstance(json.loads(values[-1]), dict) or values[0] not in self.tools or not values[1]:
-                raise ValueError("Chọn công cụ, trường prompt và nhập tham số bổ sung dạng JSON object.")
-            if len([key for key in values[1:5] if key]) != len({key for key in values[1:5] if key}):
-                raise ValueError("Mỗi trường MCP chỉ được ánh xạ một lần.")
-            self.bindings[self.mapping_mode.get()] = values
-            self.status.set(f"Đã lưu ánh xạ phiên này cho {PAGES[self.mapping_mode.get()]}")
-        except ValueError as exc:
-            messagebox.showerror("Ánh xạ Muse", str(exc))
 
     def submit_cards(self, selected=None):
         if self.running:
             return
         for card, editor, *_ in self.card_widgets:
             card["prompt"] = editor.get("1.0", "end-1c")
-        cards = [selected] if selected else list(self.boards[self.page])
+        cards = [selected] if selected else self.boards[self.page]
         active = [card for card in cards if card["prompt"].strip() or card["files"]]
-        if self.use_mg.get() and active and all(c["mode"] in ("text", "image", "character", "still") for c in active):
+        if not active:
+            messagebox.showinfo("MG Muse", "Thêm nội dung vào ít nhất một card.")
+        elif all(card["mode"] in ("text", "image", "character", "still") for card in active):
             self.submit_mg_cards(active)
-            return
-        if self.page == "text" or (active and all(c["mode"] == "text" for c in active)):
-            self.submit_muse_web(active)
-            return
-        if any(c["mode"] == "text" for c in active):
-            messagebox.showinfo("Muse.ai", "Chạy riêng các card Văn bản → Video để gửi qua Muse.ai.")
-            return
-        try:
-            spec = self.spec()
-            if self.connected_config != spec:
-                raise ValueError("Đọc công cụ MCP trong Cài đặt trước khi tạo.")
-            jobs = []
-            for c in cards:
-                if not c["prompt"].strip() and not c["files"]:
-                    continue
-                binding = self.bindings.get(c["mode"])
-                if not binding or binding[0] not in self.tools:
-                    raise ValueError(f"Chưa ánh xạ công cụ cho {PAGES[c['mode']]} trong Cài đặt.")
-                options = (self.prefix.get() if c["mode"] not in ("voice", "youtube") else "",
-                           self.ratio.get(), self.count.get())
-                name, arguments = card_arguments(c, binding, self.tools[binding[0]], options)
-                jobs.append((c, name, arguments))
-            if not jobs:
-                raise ValueError("Thêm nội dung vào ít nhất một card.")
-        except ValueError as exc:
-            messagebox.showerror("Chưa thể tạo", str(exc))
-            return
-        if messagebox.askyesno("Gửi tới Muse", f"Gửi {len(jobs)} card theo thứ tự đang hiển thị?"):
-            self.start_card_job(spec, self.send_cards, jobs)
+        else:
+            messagebox.showinfo("MG Muse", "Luồng tạo qua MG Muse nhận card ảnh hoặc video.")
 
     def mg_quick_options(self, row, image=False):
         if image:
@@ -1435,8 +1099,6 @@ class CardStudio(StudioServices):
         row.pack(fill="x", pady=(5, 0))
         ttk.Entry(row, textvariable=self.mg_bridge).pack(side="left", fill="x", expand=True)
         self.button(row, "Chọn cầu MCP", lambda: self.pick_path(self.mg_bridge, "*.exe"), side="right")
-        ttk.Checkbutton(connection, text="Dùng MG Muse cho card ảnh và video",
-                        variable=self.use_mg).pack(anchor="w", pady=(6, 0))
 
         sections = ttk.Notebook(self.body, style="Qmg.TNotebook")
         sections.pack(fill="both", expand=True)
@@ -1562,49 +1224,8 @@ class CardStudio(StudioServices):
             jobs.append((card, name, args))
         self.start_card_job((str(bridge.resolve()),), self.send_cards, jobs)
 
-    def submit_muse_web(self, cards):
-        try:
-            if not cards or any(not card["prompt"].strip() for card in cards):
-                raise ValueError("Nhập prompt trước khi gửi.")
-            profiles = self.muse_profiles.list()
-            if not profiles:
-                raise ValueError("Tạo hồ sơ và đăng nhập Muse.ai trong mục Tài khoản.")
-            if len(profiles) == 1:
-                profile = profiles[0]
-            else:
-                name = simpledialog.askstring("Hồ sơ Muse.ai", "Nhập đúng nickname muốn dùng:\n" +
-                                              "\n".join(p["name"] for p in profiles), parent=self.root)
-                if name is None:
-                    return
-                profile = next((p for p in profiles if p["name"] == name.strip()), None)
-                if profile is None:
-                    raise ValueError("Nickname không khớp hồ sơ đã lưu.")
-            sync_playwright = load_muse_playwright()
-        except ImportError:
-            if messagebox.askyesno("Cài Playwright", "Cài Playwright cho đúng phiên bản Python đang chạy QMG?"):
-                self.set_busy(True)
-                self.status.set("Đang cài Playwright cho QMG…")
-                threading.Thread(target=self.install_muse_playwright, args=(cards,), daemon=True).start()
-            return
-        except (ValueError, OSError) as exc:
-            messagebox.showerror("Muse.ai", str(exc))
-            return
-        output = filedialog.askdirectory(title="Chọn thư mục nhận MP4 từ Muse.ai")
-        if not output:
-            return
-        prefix, ratio = self.prefix.get().strip(), self.ratio.get()
-        jobs = [(card, f"Tạo một clip video tỉ lệ {ratio} từ prompt sau. "
-                       "Nếu tạo được, trả tệp MP4 hoặc liên kết tải. Nếu thiếu quyền hay công cụ, "
-                       "hãy báo rõ trước khi thực hiện.\n\n" +
-                       " ".join(part for part in (prefix, card["prompt"].strip()) if part)) for card in cards]
-        profile_dir = self.muse_profiles.directory / "profiles" / profile["id"]
-        self.stop_requested.clear()
-        self.set_busy(True)
-        self.status.set("Đang mở Muse.ai bằng hồ sơ Edge đã lưu…")
-        threading.Thread(target=self.run_muse_web,
-                         args=(sync_playwright, profile_dir, jobs, Path(output)), daemon=True).start()
 
-    def install_muse_playwright(self, cards):
+    def install_muse_playwright(self):
         try:
             home = muse_dependency_home()
             home.mkdir(parents=True, exist_ok=True)
@@ -1627,123 +1248,31 @@ class CardStudio(StudioServices):
             if checked.returncode:
                 raise RuntimeError("Playwright đã tải nhưng không khởi động được trên bản Python này.")
             replace_source(home / "active.txt", directory.name.encode("utf-8"))
-            self.events.put(("playwright_ready", cards))
+            self.events.put(("playwright_ready", None))
         except (OSError, ImportError, RuntimeError, subprocess.TimeoutExpired) as exc:
             self.events.put(("playwright_error", str(exc)))
 
-    def run_muse_web(self, playwright, profile_dir, jobs, output):
-        saved = 0
-        try:
-            with playwright() as driver:
-                try:
-                    browser = driver.chromium.launch_persistent_context(str(profile_dir), channel="msedge",
-                                                                        headless=False, timeout=25000)
-                except Exception as exc:
-                    raise RuntimeError("Không mở được hồ sơ Edge cho QMG. Nếu hồ sơ này đang mở trong Edge, "
-                                       "đóng các cửa sổ của hồ sơ đó trước khi gửi.") from exc
-                try:
-                    chat_label = re.compile(r"^(Chats|Đoạn chat)(?:$| )", re.I)
-                    new_label = re.compile(r"^(New side chat|Đoạn chat phụ mới)$", re.I)
-                    message_label = re.compile(r"^(Message|Nhắn tin)$", re.I)
-                    for offset in range(0, len(jobs), 3):
-                        if self.stop_requested.is_set():
-                            break
-                        pending = []
-                        for index, (card, prompt) in enumerate(jobs[offset:offset + 3], offset + 1):
-                            if self.stop_requested.is_set():
-                                break
-                            page = browser.new_page()
-                            try:
-                                page.goto(MUSE_URL, wait_until="domcontentloaded", timeout=30000)
-                                if urlsplit(page.url).netloc != "muse.ai":
-                                    raise RuntimeError("Phiên này cần đăng nhập lại trên Muse.ai.")
-                                new = page.get_by_role("button", name=new_label)
-                                if not new.is_visible():
-                                    page.get_by_role("button", name=chat_label).first.click(timeout=12000)
-                                new.click(timeout=12000)
-                                composer = page.get_by_role("textbox", name=message_label).last
-                                marker = f"QMG-{uuid.uuid4().hex[:10]}"
-                                composer.fill(f"{prompt}\n\nMã tham chiếu: {marker}", timeout=12000)
-                                if urlsplit(page.url).netloc != "muse.ai":
-                                    raise RuntimeError("Trang đã rời Muse.ai. Dừng gửi.")
-                                self.events.put(("card", (card, "Đang gửi Muse.ai", None)))
-                                composer.press("Enter", timeout=12000)
-                                page.get_by_role("log").get_by_text(marker, exact=False).first.wait_for(
-                                    state="visible", timeout=15000)
-                            except Exception as exc:
-                                self.events.put(("card", (card, "Chưa xác nhận đã gửi", {"chat_url": page.url})))
-                                self.events.put(("log", f"Card {index}: {exc}; kiểm tra chat trước khi gửi lại."))
-                                page.close()
-                                continue
-                            target = output / f"muse-{index:03d}-{uuid.uuid4().hex[:10]}.mp4"
-                            pending.append((index, card, page, target))
-                            self.events.put(("card", (card, "Đang chờ MP4", {"chat_url": page.url})))
-                        deadline = time.monotonic() + 720
-                        while pending and time.monotonic() < deadline and not self.stop_requested.is_set():
-                            for item in pending[:]:
-                                index, card, page, target = item
-                                try:
-                                    if urlsplit(page.url).netloc != "muse.ai" or not download_muse_result(page, target):
-                                        continue
-                                except Exception:
-                                    continue
-                                saved += 1
-                                result = {"chat_url": page.url, "structuredContent": {"output_path": str(target)}}
-                                self.events.put(("card", (card, "Đã lưu MP4", result)))
-                                self.events.put(("log", f"Card {index}: đã lưu {target.name}"))
-                                page.close()
-                                pending.remove(item)
-                            if pending:
-                                self.stop_requested.wait(4)
-                        for index, card, page, _ in pending:
-                            result = {"chat_url": page.url}
-                            self.events.put(("card", (card, "Chưa nhận được MP4", result)))
-                            self.events.put(("log", f"Card {index}: hãy xem kết quả trong chat Muse.ai."))
-                            page.close()
-                finally:
-                    browser.close()
-        except Exception as exc:
-            self.events.put(("log", f"Muse.ai: {exc}"))
-        finally:
-            self.events.put(("status", f"Muse.ai: đã lưu {saved}/{len(jobs)} tệp MP4."))
-            self.events.put(("idle", None))
 
     def send_cards(self, client, _spec, jobs):
-        batches = []
-        for card, name, args in jobs:
-            batchable = name == "tao_card" and args.get("chay") is True and isinstance(args.get("cards"), list)
-            settings = {key: value for key, value in args.items() if key != "cards"}
-            if (batchable and batches and batches[-1][3] == settings
-                    and len(batches[-1][2]["cards"]) + len(args["cards"]) <= 1000):
-                batches[-1][0].append(card)
-                batches[-1][2]["cards"].extend(args["cards"])
-            else:
-                payload = {**args, "cards": list(args["cards"])} if batchable else args
-                batches.append(([card], name, payload, settings if batchable else None))
-        sent = 0
-        for index, (cards, name, args, _) in enumerate(batches, 1):
+        for index, (card, name, args) in enumerate(jobs, 1):
             if self.stop_requested.is_set():
-                self.events.put(("status", f"Đã dừng. {len(jobs) - sent} card chưa gửi."))
+                self.events.put(("status", f"Đã dừng. {len(jobs) - index + 1} card chưa gửi."))
                 return
-            for card in cards:
-                self.events.put(("card", (card, "Đang gửi", None)))
+            self.events.put(("card", (card, "Đang gửi MG Muse", None)))
             try:
                 response = client.request("tools/call", {"name": name, "arguments": args})
             except Exception as exc:
-                for card in cards:
-                    self.events.put(("card", (card, "Chưa xác định kết quả", None)))
-                raise RuntimeError(f"Lượt gửi {index}: {exc}") from exc
+                self.events.put(("card", (card, "Chưa xác định kết quả", None)))
+                raise RuntimeError(f"Card {index}: {exc}. Kiểm tra hàng đợi trước khi gửi lại.") from exc
             failed = response.get("isError")
             files = output_files(response)
-            state = "Muse báo lỗi" if failed else (f"Có {len(files)} tệp đầu ra" if files else "Muse đã phản hồi")
-            for card in cards:
-                self.events.put(("card", (card, state, response)))
-            sent += len(cards)
-            self.events.put(("log", f"Lượt {index}: {name} · {len(cards)} card · {'Lỗi' if failed else 'Đã phản hồi'}"))
+            state = "MG Muse báo lỗi" if failed else (f"Có {len(files)} tệp đầu ra" if files else "MG Muse đã phản hồi")
+            self.events.put(("card", (card, state, response)))
+            self.events.put(("log", f"Card {index}: {state}"))
             if failed:
-                self.events.put(("status", "Đã dừng hàng đợi tại card báo lỗi"))
+                self.events.put(("status", "Đã dừng tại card báo lỗi"))
                 return
-        self.events.put(("status", f"Đã nhận phản hồi cho {len(jobs)} card"))
+        self.events.put(("status", f"MG Muse đã phản hồi {len(jobs)} card."))
 
     def show_result(self, card):
         if card["result"] is None:
@@ -1863,18 +1392,6 @@ try {
         finally:
             self.events.put(("idle", None))
 
-    def read_accounts(self):
-        try:
-            spec = self.spec()
-            names = ("list_accounts", "get_accounts", "list_muse_accounts")
-            tools = [name for name in names if name in self.tools and
-                     not self.tools[name].get("inputSchema", {}).get("required")]
-            if self.connected_config != spec or not tools:
-                raise ValueError("Máy chủ chưa công bố công cụ danh sách tài khoản tương thích.")
-        except ValueError as exc:
-            messagebox.showinfo("Tài khoản", str(exc))
-            return
-        self.start_card_job(spec, self.fetch_accounts, tools[0])
 
     def build_accounts(self):
         style = ttk.Style(self.root)
@@ -2000,7 +1517,10 @@ try {
         try:
             playwright = load_muse_playwright()
         except ImportError:
-            messagebox.showinfo("Kiểm tra phiên", "Playwright chưa được cài. Dùng Văn bản → Video để khởi tạo thư viện.")
+            if messagebox.askyesno("Kiểm tra phiên", "Cài Playwright để kiểm tra phiên Muse trong Edge?"):
+                self.set_busy(True)
+                self.status.set("Đang cài Playwright…")
+                threading.Thread(target=self.install_muse_playwright, daemon=True).start()
             return
         self.set_busy(True)
         self.status.set("Đang kiểm tra phiên trên Muse.ai…")
@@ -2060,9 +1580,6 @@ try {
         except (OSError, ValueError) as exc:
             messagebox.showerror("Mở Muse", str(exc))
 
-    def fetch_accounts(self, client, _spec, name):
-        result = client.request("tools/call", {"name": name, "arguments": {}})
-        self.events.put(("account_result", result))
 
     def build_upscale(self):
         row = ttk.Frame(self.body)
@@ -2180,10 +1697,6 @@ try {
                     self.show_page("media")
             elif event == "account_result":
                 self.show_result({"result": value})
-            elif event == "tools":
-                spec, entries = value
-                self.connected_config = spec
-                self.set_tools(entries)
             elif event == "status":
                 self.status.set(value)
             elif event == "log":
@@ -2193,7 +1706,8 @@ try {
             elif event == "playwright_ready":
                 self.set_busy(False)
                 self.status.set("Playwright đã sẵn sàng")
-                self.submit_muse_web(value)
+                if self.page == "accounts":
+                    self.check_muse_profile()
             elif event == "playwright_error":
                 self.set_busy(False)
                 self.status.set("Cài Playwright chưa hoàn tất")
