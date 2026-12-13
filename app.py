@@ -19,7 +19,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.8"
+VERSION = "0.4.9"
 MUSE_URL = "https://muse.ai/"
 MG_MUSE_ROOT = Path(r"D:\Codex\Quân Muse\TOOL MUSE - AUTO TẠO VIDEO TỪ SKILL\MG_MUSE")
 REPOSITORY = "taikhoanzaizai-ux/museai"
@@ -385,6 +385,15 @@ class MuseProfiles:
         write_project(self.index, [*profiles, profile])
         return profile
 
+    def set_group(self, profile_id, group):
+        profiles = self.list()
+        for profile in profiles:
+            if profile["id"] == profile_id:
+                profile["group"] = group
+                write_project(self.index, profiles)
+                return
+        raise ValueError("Hồ sơ đã thay đổi. Mở lại màn Tài khoản.")
+
     def launch(self, profile):
         paths = []
         for key in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
@@ -606,6 +615,9 @@ class CardStudio(StudioServices):
         self.mg_image_resolution = tk.StringVar(value="2k")
         self.mg_voice_lang = tk.StringVar()
         self.mg_retry_prompt = tk.StringVar()
+        self.account_search = tk.StringVar()
+        self.account_group = tk.StringVar(value="Tất cả")
+        self.account_checks = {}
         self.boards = {mode: [new_card(mode)] for mode in CARD_MODES}
         self.boards["youtube"].append(new_card("youtube"))
         self.boards["workflow"] = []
@@ -1633,27 +1645,162 @@ try {
         self.start_card_job(spec, self.fetch_accounts, tools[0])
 
     def build_accounts(self):
-        ttk.Label(self.body, text="Mỗi nickname mở một hồ sơ Edge riêng. Đăng nhập trên trang Muse.").pack(anchor="w")
+        style = ttk.Style(self.root)
+        style.configure("Accounts.Treeview", background="#172641", fieldbackground="#172641",
+                        foreground="#e8f0ff", rowheight=39, borderwidth=0, font=("Segoe UI", 10))
+        style.configure("Accounts.Treeview.Heading", background="#223653", foreground="#e8f0ff",
+                        padding=(8, 8), font=("Segoe UI", 9, "bold"))
+        style.map("Accounts.Treeview", background=[("selected", "#2855a1")])
+        summary = ttk.Frame(self.body, style="Card.TFrame", padding=12)
+        summary.pack(fill="x", pady=(0, 10))
+        ttk.Label(summary, text="Hồ sơ Edge dành cho Muse", style="PanelTitle.TLabel").pack(anchor="w")
+        self.account_summary = ttk.Label(summary, style="Card.TLabel")
+        self.account_summary.pack(anchor="w", pady=(5, 0))
+
         toolbar = ttk.Frame(self.body)
-        toolbar.pack(fill="x", pady=8)
-        self.button(toolbar, "Tạo hồ sơ Muse", self.add_muse_profile, accent=True)
-        self.button(toolbar, "Mở đăng nhập Muse", self.open_muse_profile)
-        self.submit = self.button(toolbar, "Xem tài khoản MCP", self.read_accounts, side="right")
-        self.profile_list = ttk.Treeview(self.body, columns=("nickname",), show="headings", selectmode="browse")
-        self.profile_list.heading("nickname", text="Nickname")
-        self.profile_list.pack(fill="both", expand=True)
+        toolbar.pack(fill="x", pady=(0, 6))
+        self.button(toolbar, "Thêm hồ sơ", self.add_muse_profile, accent=True)
+        self.button(toolbar, "Mở Edge", self.open_muse_profile)
+        self.submit = self.button(toolbar, "Kiểm tra phiên", self.check_muse_profile)
+        self.button(toolbar, "Gán nhóm", self.group_muse_profile)
+        self.button(toolbar, "Mở thư mục", self.open_muse_profile_folder)
+
+        filters = ttk.Frame(self.body)
+        filters.pack(fill="x", pady=(0, 8))
+        ttk.Label(filters, text="Nhóm").pack(side="left")
+        self.account_group_box = ttk.Combobox(filters, textvariable=self.account_group,
+                                               width=18, state="readonly")
+        self.account_group_box.pack(side="left", padx=(6, 13))
+        self.account_group_box.bind("<<ComboboxSelected>>", lambda _: self.refresh_muse_profiles())
+        ttk.Label(filters, text="Tìm nickname").pack(side="left")
+        entry = ttk.Entry(filters, textvariable=self.account_search)
+        entry.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        entry.bind("<KeyRelease>", lambda _: self.refresh_muse_profiles())
+
+        grid = ttk.Frame(self.body)
+        grid.pack(fill="both", expand=True)
+        self.profile_list = ttk.Treeview(grid, columns=("nickname", "group", "state", "checked"),
+                                         show="headings", selectmode="browse", style="Accounts.Treeview")
+        for key, label, width in (("nickname", "Nickname", 245), ("group", "Nhóm", 130),
+                                  ("state", "Trạng thái phiên", 190), ("checked", "Kiểm tra gần nhất", 145)):
+            self.profile_list.heading(key, text=label)
+            self.profile_list.column(key, width=width, minwidth=85, stretch=key in ("nickname", "state"))
+        scrollbar = ttk.Scrollbar(grid, command=self.profile_list.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.profile_list.configure(yscrollcommand=scrollbar.set)
+        self.profile_list.pack(side="left", fill="both", expand=True)
         self.profile_list.bind("<Double-1>", lambda _: self.open_muse_profile())
         self.refresh_muse_profiles()
 
     def refresh_muse_profiles(self):
+        selection = self.profile_list.selection()
         self.profile_list.delete(*self.profile_list.get_children())
         try:
             self.visible_profiles = {profile["id"]: profile for profile in self.muse_profiles.list()}
         except (OSError, ValueError) as exc:
             self.visible_profiles = {}
             self.status.set(f"Không đọc được hồ sơ Muse: {exc}")
+        groups = {"Chưa phân nhóm", *(p.get("group") or "Chưa phân nhóm" for p in self.visible_profiles.values())}
+        values = ["Tất cả", *sorted(groups)]
+        self.account_group_box.configure(values=values)
+        selected_group = self.account_group.get()
+        if selected_group not in values:
+            selected_group = "Tất cả"
+            self.account_group.set(selected_group)
+        verified = sum(self.account_checks.get(key, ("", ""))[0] == "Đã đăng nhập"
+                       for key in self.visible_profiles)
+        self.account_summary.configure(text=f"{len(self.visible_profiles)} hồ sơ   /   {verified} phiên đã xác minh")
+        search = self.account_search.get().strip().casefold()
         for profile_id, profile in self.visible_profiles.items():
-            self.profile_list.insert("", "end", iid=profile_id, values=(profile["name"],))
+            group = profile.get("group") or "Chưa phân nhóm"
+            if selected_group not in ("Tất cả", group) or search not in profile["name"].casefold():
+                continue
+            status, checked = self.account_checks.get(profile_id, ("Chưa kiểm tra", "—"))
+            self.profile_list.insert("", "end", iid=profile_id, values=(profile["name"], group, status, checked))
+        if selection and self.profile_list.exists(selection[0]):
+            self.profile_list.selection_set(selection[0])
+
+    def selected_muse_profile(self):
+        selected = self.profile_list.selection()
+        if selected:
+            return self.visible_profiles[selected[0]]
+        messagebox.showinfo("Hồ sơ Muse", "Chọn một dòng trong bảng trước.")
+
+    def group_muse_profile(self):
+        profile = self.selected_muse_profile()
+        if not profile:
+            return
+        group = simpledialog.askstring("Gán nhóm", "Tên nhóm (để trống để bỏ nhóm):",
+                                       initialvalue=profile.get("group", ""), parent=self.root)
+        if group is None:
+            return
+        group = group.strip()
+        if len(group) > 40 or group in ("Tất cả", "Chưa phân nhóm") or (group and not group.isprintable()):
+            messagebox.showerror("Gán nhóm", "Tên nhóm không hợp lệ hoặc dài quá 40 ký tự.")
+            return
+        try:
+            self.muse_profiles.set_group(profile["id"], group)
+            self.account_group.set("Tất cả")
+            self.refresh_muse_profiles()
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Gán nhóm", str(exc))
+
+    def open_muse_profile_folder(self):
+        profile = self.selected_muse_profile()
+        if not profile:
+            return
+        path = self.muse_profiles.directory / "profiles" / profile["id"]
+        if path.is_dir():
+            self.open_media(path)
+        else:
+            messagebox.showinfo("Hồ sơ Muse", "Mở Edge một lần để tạo thư mục cho hồ sơ này.")
+
+    def check_muse_profile(self):
+        if self.running:
+            return
+        profile = self.selected_muse_profile()
+        if not profile:
+            return
+        path = self.muse_profiles.directory / "profiles" / profile["id"]
+        if not path.is_dir():
+            self.status.set("Hồ sơ chưa có phiên Edge. Bấm Mở Edge để đăng nhập.")
+            return
+        try:
+            playwright = load_muse_playwright()
+        except ImportError:
+            messagebox.showinfo("Kiểm tra phiên", "Playwright chưa được cài. Dùng Văn bản → Video để khởi tạo thư viện.")
+            return
+        self.set_busy(True)
+        self.status.set("Đang kiểm tra phiên trên Muse.ai…")
+        threading.Thread(target=self.check_muse_session, args=(playwright, path, profile["id"]), daemon=True).start()
+
+    def check_muse_session(self, playwright, path, profile_id):
+        try:
+            with playwright() as driver:
+                browser = driver.chromium.launch_persistent_context(str(path), channel="msedge",
+                                                                     headless=False, timeout=15000)
+                try:
+                    page = browser.new_page()
+                    page.goto(MUSE_URL, wait_until="domcontentloaded", timeout=22000)
+                    composer = page.get_by_role("textbox", name=re.compile(r"^(Message|Nhắn tin)$", re.I)).last
+                    sign_in = page.get_by_role("button", name=re.compile(r"^(Log in|Sign in|Đăng nhập)$", re.I)).first
+                    composer.or_(sign_in).first.wait_for(state="visible", timeout=12000)
+                    if urlsplit(page.url).hostname not in ("muse.ai", "www.muse.ai"):
+                        state = "Chưa xác minh được"
+                    elif composer.is_visible():
+                        state = "Đã đăng nhập"
+                    elif sign_in.is_visible():
+                        state = "Cần đăng nhập"
+                    else:
+                        state = "Chưa xác minh được"
+                finally:
+                    browser.close()
+        except Exception:
+            state = "Không kiểm tra được"
+            self.events.put(("log", "Kiểm tra Muse thất bại. Nếu Edge đang mở hồ sơ này, đóng đúng cửa sổ đó rồi thử lại."))
+        self.events.put(("muse_session_check", (profile_id, state)))
+        self.events.put(("status", f"Trạng thái Muse: {state}"))
+        self.events.put(("idle", None))
 
     def add_muse_profile(self):
         name = simpledialog.askstring("Tạo hồ sơ Muse", "Nhập nickname để nhận diện hồ sơ:", parent=self.root)
@@ -1661,6 +1808,8 @@ try {
             return
         try:
             profile = self.muse_profiles.add(name)
+            self.account_group.set("Tất cả")
+            self.account_search.set("")
             self.refresh_muse_profiles()
             self.profile_list.selection_set(profile["id"])
             self.status.set(f"Đã tạo hồ sơ {profile['name']}. Mở đăng nhập Muse để tiếp tục.")
@@ -1786,6 +1935,11 @@ try {
                 for item, _, _, output, _ in self.card_widgets:
                     if item is card:
                         output.configure(text="ĐẦU RA\n" + state)
+            elif event == "muse_session_check":
+                profile_id, state = value
+                self.account_checks[profile_id] = (state, time.strftime("%H:%M:%S"))
+                if self.page == "accounts":
+                    self.refresh_muse_profiles()
             elif event == "account_result":
                 self.show_result({"result": value})
             elif event == "tools":
