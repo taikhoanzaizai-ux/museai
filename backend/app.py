@@ -1715,7 +1715,10 @@ def api_update_account(acc_id: str, req: AccountCreateRequest):
                 a["group"] = req.group.strip() or a["group"]
                 a["provider"] = req.provider.strip() or a["provider"]
                 a["uid"] = req.uid.strip()
-                if req.api_key.strip():
+                if a["provider"].casefold() == "muse web":
+                    a["api_key"] = ""
+                    a["status"] = "UNVERIFIED" if a.get("enabled", True) else "PAUSED"
+                elif req.api_key.strip():
                     a["api_key"] = req.api_key.strip()
                 a["proxy"] = req.proxy.strip() or "Trực tiếp"
                 a["daily_limit"] = max(1, int(req.daily_limit))
@@ -1748,7 +1751,7 @@ def api_toggle_account(acc_id: str):
         for a in db["accounts"]:
             if a["id"] == acc_id:
                 a["enabled"] = not a.get("enabled", True)
-                a["status"] = "LIVE" if a["enabled"] else "PAUSED"
+                a["status"] = ("UNVERIFIED" if a.get("provider", "").casefold() == "muse web" else "LIVE") if a["enabled"] else "PAUSED"
                 save_db(db)
                 return {"ok": True, "account": a}
     raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản.")

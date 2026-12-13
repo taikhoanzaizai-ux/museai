@@ -1194,7 +1194,7 @@ function openEditAccountModal(id) {
   const a = STATE.accounts.find(x => x.id === id);
   if (!a) return;
   const opts = STATE.accountGroups.map(g => `<option value="${esc(g)}" ${g === a.group ? "selected" : ""}>${esc(g)}</option>`).join("");
-  const provs = ["Muse AI", "Gemini API", "OpenAI API", "Anthropic Claude", "ElevenLabs", "Pollinations / Edge-TTS"];
+  const provs = [...new Set([a.provider, "Muse Web", "Muse AI", "Gemini API", "OpenAI API", "Anthropic Claude", "ElevenLabs", "Pollinations / Edge-TTS"].filter(Boolean))];
   const pOpts = provs.map(p => `<option value="${esc(p)}" ${p === a.provider ? "selected" : ""}>${esc(p)}</option>`).join("");
   openModal(`
     <div class="card-header"><strong>✏️ Sửa Tài Khoản: ${esc(a.name)}</strong><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
