@@ -840,6 +840,7 @@ async function loadAccounts() {
         <td>
           <div class="row-flex">
             <button class="btn btn-sm" title="Mở cửa sổ trình duyệt phân vùng riêng để đăng nhập thủ công cho tài khoản này" onclick="openAccountWeb(${jsArg(a.id)})">🌐 Web</button>
+            ${isMuseWeb && (a.uid || a.name || "").includes("@") ? `<button class="btn btn-sm" onclick="openMuseWithEmail(${jsArg(a.id)}, ${jsArg(a.uid || a.name)})">Web + sao chép email</button>` : ""}
             ${isMuseWeb ? '<button class="btn btn-sm" onclick="openMuseOtp()">Mã OTP</button>' : ""}
             <button class="btn btn-sm" title="Đặt làm Tài khoản Chính (★)" onclick="setPrimaryAccount(${jsArg(a.id)})">${isPrimary ? "★" : "☆"}</button>
             <button class="btn btn-sm" title="Đổi sang Proxy trống khác trong Kho Proxy (đưa Proxy cũ vào Cooldown 60s)" onclick="swapAccountProxy(${jsArg(a.id)})">🔄</button>
@@ -1106,6 +1107,15 @@ async function setPrimaryAccount(id) {
   loadAccounts();
 }
 
+async function openMuseWithEmail(id, email) {
+  try {
+    await navigator.clipboard.writeText(email);
+    if (await openAccountWeb(id)) toast("Đã sao chép email. Nhấn Ctrl+V trong ô đăng nhập Muse.");
+  } catch {
+    toast("Không sao chép được email. Bạn có thể sao chép từ dòng tài khoản.");
+  }
+}
+
 function openMuseOtp() {
   openModal(`
     <div class="card-header"><strong>Mã OTP</strong><button class="btn btn-sm" onclick="closeModal()">×</button></div>
@@ -1148,7 +1158,11 @@ async function openAccountWeb(id) {
     } else {
       toast(`🌐 Đã mở cửa sổ trình duyệt phân vùng riêng tới ${r.url}`);
     }
-  } catch (e) { toast("Lỗi mở trình duyệt: " + e.message); }
+    return true;
+  } catch (e) {
+    toast("Lỗi mở trình duyệt: " + e.message);
+    return false;
+  }
 }
 
 async function resetAccountQuota(id) {
