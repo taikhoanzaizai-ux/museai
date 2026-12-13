@@ -1400,10 +1400,9 @@ def api_list_accounts(group: Optional[str] = None):
     }
 
 
-@app.post("/api/accounts")
-def api_add_account(req: AccountCreateRequest):
+def _new_account(req: AccountCreateRequest):
     muse_web = req.provider.strip() == "Muse Web"
-    acc = {
+    return {
         "id": f"acc_{uuid.uuid4().hex[:8]}",
         "name": req.name.strip() or f"acc_{uuid.uuid4().hex[:4]}",
         "group": req.group.strip() or "Kho Chính",
@@ -1420,6 +1419,12 @@ def api_add_account(req: AccountCreateRequest):
         "note": req.note.strip(),
         "created_at": datetime.now().isoformat(),
     }
+
+
+
+@app.post("/api/accounts")
+def api_add_account(req: AccountCreateRequest):
+    acc = _new_account(req)
     with _job_lock:
         db = load_db()
         if acc["group"] and acc["group"] not in db["account_groups"]:
@@ -1428,6 +1433,42 @@ def api_add_account(req: AccountCreateRequest):
         save_db(db)
     add_log("INFO", "Tài Khoản", f"Đã thêm tài khoản {acc['name']} ({acc['provider']})")
     return {"ok": True, "account": acc}
+
+
+class MuseWebBatchRequest(BaseModel):
+    emails: list[str]
+    group: str = "Kho Chính"
+
+
+@app.post("/api/accounts/muse-web/bulk")
+def add_muse_web_batch(req: MuseWebBatchRequest):
+    group = req.group.strip() or "Kho Chính"
+    emails = [email.strip() for email in req.emails if email.strip()]
+    if not 1 <= len(emails) <= 200:
+        raise HTTPException(422, "Nhập từ 1 đến 200 email mỗi lần.")
+    for line, email in enumerate(emails, 1):
+        if not re.fullmatch(r"[^\s@|:]+@[^\s@|:]+\.[^\s@|:]+", email) or len(email) > 254:
+            raise HTTPException(422, f"Dòng {line} cần có đúng một địa chỉ email.")
+    with _job_lock:
+        db = load_db()
+        known = {
+            str(acc.get("uid") or acc.get("name") or "").casefold()
+            for acc in db["accounts"] if acc.get("provider", "").casefold() == "muse web"
+        }
+        created = []
+        for email in emails:
+            if email.casefold() in known:
+                continue
+            known.add(email.casefold())
+            created.append(_new_account(AccountCreateRequest(
+                name=email, uid=email, provider="Muse Web", group=group
+            )))
+        if created:
+            if group not in db["account_groups"]:
+                db["account_groups"].append(group)
+            db["accounts"][0:0] = created
+            save_db(db)
+    return {"created": len(created), "duplicates": len(emails) - len(created)}
 
 
 @app.post("/api/accounts/bulk")

@@ -941,6 +941,41 @@ async function submitNewAccount() {
   } catch (e) { toast("Lỗi: " + e.message); }
 }
 
+function openMuseEmailBatch() {
+  const groupOptions = STATE.accountGroups.map(group =>
+    `<option value="${esc(group)}" ${group === STATE.selectedAccGroup ? "selected" : ""}>${esc(group)}</option>`
+  ).join("");
+  openModal(`
+    <div class="card-header"><strong>Thêm email Muse hàng loạt</strong><button class="btn btn-sm" onclick="closeModal()">×</button></div>
+    <label class="field-label" for="muse-batch-group">Kho tài khoản</label>
+    <select id="muse-batch-group">${groupOptions}</select>
+    <label class="field-label" for="muse-batch-emails">Mỗi dòng một email, tối đa 200 email</label>
+    <textarea id="muse-batch-emails" rows="8" placeholder="ten@example.com"></textarea>
+    <p class="muted">Sau khi thêm, gán proxy cho hồ sơ nếu cần rồi bấm Web trên từng dòng để đăng nhập.</p>
+    <button class="btn btn-primary" onclick="submitMuseEmailBatch(this)">Thêm hồ sơ</button>
+  `);
+}
+
+async function submitMuseEmailBatch(button) {
+  const emails = document.getElementById("muse-batch-emails").value.split(/\r?\n/);
+  const group = document.getElementById("muse-batch-group").value || "Kho Chính";
+  button.disabled = true;
+  try {
+    const result = await api("/api/accounts/muse-web/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ emails, group }),
+    });
+    closeModal();
+    await loadAccounts();
+    toast(`Đã thêm ${result.created} hồ sơ. Trùng ${result.duplicates} email.`);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function openBulkAccountModal() {
   const opts = STATE.accountGroups.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join("");
   openModal(`
