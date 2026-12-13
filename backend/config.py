@@ -468,7 +468,7 @@ _muse_inflight: set[str] = set()
 
 
 @contextmanager
-def reserve_muse_api_account():
+def reserve_muse_api_account(excluded_keys=()):
     """Reserve a compatible account until output is successfully saved."""
     with _db_lock:
         db = load_db()
@@ -496,6 +496,7 @@ def reserve_muse_api_account():
             if (
                 account.get("enabled", True) and account.get("status") == "LIVE"
                 and account["id"] not in _muse_inflight
+                and account["api_key"].strip() not in excluded_keys
                 and account.get("used_count", 0) < account.get("daily_limit", 999)
                 and proxy not in blocked
                 and (group == "ALL" or account.get("group") == group)
@@ -512,7 +513,7 @@ def reserve_muse_api_account():
             _muse_inflight.add(account_id)
             result = {"key": account["api_key"].strip(), "name": account["name"], "proxy": proxy}
         else:
-            key = "" if accounts or common_proxy in blocked else (
+            key = "" if accounts or excluded_keys or common_proxy in blocked else (
                 settings.get("muse_api_key") or os.environ.get("MUSE_API_KEY", "")
             ).strip()
             result = {"key": key, "name": "Cài Đặt Chung", "proxy": common_proxy}
@@ -533,6 +534,23 @@ def reserve_muse_api_account():
                         ):
                             account.update(enabled=False, status="PAUSED")
                         save_db(db)
+
+
+def is_muse_account_quota_error(response) -> bool:
+    """Retry only an explicit account quota rejection, never an ambiguous submission."""
+    if response.status_code not in (402, 403, 429):
+        return False
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return False
+    return any(error.get(field) in (
+        "insufficient_quota", "quota_exceeded", "account_quota_exceeded",
+        "insufficient_credits", "credit_balance_exhausted",
+    ) for field in ("code", "type"))
 
 
 def set_active_account_group(group: str) -> bool:
