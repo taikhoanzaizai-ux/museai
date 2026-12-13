@@ -15,7 +15,7 @@
 
 QMG tự nhận cầu MCP từ bộ MG MUSE tại đường dẫn trên ổ D nếu bộ này có sẵn. Mở MG MUSE và hoàn tất kích hoạt, đăng nhập tại ứng dụng đó trước khi dùng. Mục **MG Muse · Skill** cho phép kiểm tra kết nối, xem danh sách Skill và hàng đợi, gửi chủ đề theo mã Skill, và xuất MP4 theo mã tác vụ hoặc mã dự án. Khi tùy chọn **Dùng MG Muse cho các card video và ảnh** bật, các card tạo ảnh và video dùng cầu MG MUSE. Hãy kiểm tra hàng đợi trước khi gửi lại nếu một lệnh hết thời gian chờ.
 
-Trong bảng **MG Muse · Skill**, chọn model, thời lượng clip (5/10/15/20/30 giây), độ phân giải, và ngôn ngữ thoại nếu cần. Phần tạo ảnh có model và độ phân giải riêng. Dùng **Kho @tag** để kiểm tra tài sản, sau đó giữ nguyên @tag trong prompt hoặc đính kèm ảnh tham chiếu vào card. Dùng **Trạng thái hàng đợi** để lấy mã tác vụ. Nhập mã và prompt mới để gửi lại đúng tác vụ, hoặc chọn **Lấy MP4** khi hoàn tất.
+Màn **MG Muse · Skill** có ba thẻ **Cấu hình tạo**, **Sản xuất theo Skill**, và **Hàng đợi và MP4**. Các màn card hiển thị nguồn tạo và thanh chọn nhanh khi bật cầu MG Muse. Trong **Cấu hình tạo**, chọn model, thời lượng clip (5/10/15/20/30 giây), độ phân giải, và ngôn ngữ thoại nếu cần. Phần tạo ảnh có model và độ phân giải riêng. Dùng **Kho @tag** để kiểm tra tài sản, sau đó giữ nguyên @tag trong prompt hoặc đính kèm ảnh tham chiếu vào card. Dùng **Trạng thái hàng đợi** để lấy mã tác vụ. Nhập mã và prompt mới để gửi lại đúng tác vụ, hoặc chọn **Lấy MP4** khi hoàn tất.
 
 Bản giải nén có thể lưu hồ sơ Edge trong thư mục `MuseAccounts` cạnh `app.py`. QMG sẽ dùng thư mục này khi nó đã tồn tại.
 
