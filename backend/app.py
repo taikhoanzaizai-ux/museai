@@ -124,7 +124,111 @@ VIDEO_API_MODELS = {
 }
 
 
+MG_MUSE_MODELS = {
+    "Muse Spark": "muse_spark",
+    "Muse Seedance 2.0": "muse_seedance_2",
+    "Muse Fast": "muse_fast",
+    "Muse Cinema Pro": "muse_cinema",
+}
+_mg_submit_lock = threading.Lock()
+
+
+def _mg_installation():
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        raise ValueError("Không tìm thấy cấu hình MCP của MG MUSE.")
+    vault = Path(local) / "MG_MUSE_Vault"
+    try:
+        config = json.loads((vault / "mcp-vault.json").read_text(encoding="utf-8-sig"))
+        root = Path(config["latestRootDir"]).resolve()
+        bridge = Path(config["bridgeExe"]).resolve()
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError("Mở MG MUSE và bật cầu nối MCP trước khi chạy video.") from None
+    allowed = {(root / "bin" / "mg-mcp-bridge.exe").resolve(), (vault / "bin" / "mg-mcp-bridge.exe").resolve()}
+    if bridge not in allowed or not bridge.is_file():
+        raise ValueError("Không tìm thấy cầu nối MCP của bộ cài MG MUSE.")
+    return bridge, root
+
+
+def _mg_tool(bridge, name, arguments):
+    message = {
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }
+    try:
+        process = subprocess.run(
+            [str(bridge)], input=json.dumps(message) + "\n", capture_output=True,
+            encoding="utf-8", timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        for line in process.stdout.splitlines():
+            reply = json.loads(line)
+            if reply.get("id") != 1:
+                continue
+            result = reply.get("result") or {}
+            if reply.get("error") or result.get("isError"):
+                break
+            return "\n".join(part.get("text", "") for part in result.get("content", []) if part.get("type") == "text")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    raise ValueError("Cầu nối MG MUSE không trả kết quả hợp lệ. Kiểm tra MG MUSE đang mở.")
+
+
+def _mg_video_jobs(root):
+    try:
+        return json.loads((root / "data" / "jobs.json").read_text(encoding="utf-8-sig")).get("videos", [])
+    except (OSError, ValueError):
+        return []
+
+
+def _run_mg_muse_video(req, prompt, keyframe, output):
+    bridge, root = _mg_installation()
+    arguments = {
+        "prompt": prompt, "model": MG_MUSE_MODELS[req.model], "ratio": req.aspect,
+        "durationSec": int(req.duration), "resolution": req.resolution, "workers": 1,
+        "refImages": [str(keyframe)] if keyframe else list(req.ref_images or []),
+    }
+    with _mg_submit_lock:
+        status = _mg_tool(bridge, "mg_muse_system_status", {})
+        if not re.search(r"Nick Muse LIVE:\s*[1-9]\d*\s*/", status):
+            raise ValueError("MG MUSE chưa có nick LIVE. Đăng nhập Muse trong MG MUSE trước.")
+        before = {job.get("id") for job in _mg_video_jobs(root)}
+        reply = _mg_tool(bridge, "mg_muse_generate_video", arguments)
+        ids = set(re.findall(r"\bjob_\d+_[a-z0-9]+\b", reply, re.I)) - before
+        if len(ids) != 1:
+            candidates = [
+                job["id"] for job in _mg_video_jobs(root)
+                if job.get("id") and job["id"] not in before and job.get("prompt") == prompt
+            ]
+            ids = set(candidates)
+        if len(ids) != 1:
+            raise ValueError("Không xác định được mã tác vụ MG MUSE. Kiểm tra hàng đợi MG trước khi chạy lại.")
+        job_id = ids.pop()
+    deadline = time.monotonic() + 900
+    while time.monotonic() < deadline:
+        job = next((item for item in _mg_video_jobs(root) if item.get("id") == job_id), {})
+        if job.get("status") in {"error", "cancelled", "failed"}:
+            raise ValueError(str(job.get("error") or "MG MUSE báo tác vụ không hoàn tất."))
+        if job.get("status") == "done":
+            source = Path(job.get("outputPath") or "")
+            if job.get("engineSource") != "muse_web" or not source.is_file():
+                raise ValueError("MG MUSE chưa trả tệp MP4 từ Muse Web cho tác vụ này.")
+            with source.open("rb") as stream:
+                if stream.read(8)[4:8] != b"ftyp":
+                    raise ValueError("Tệp trả về không phải MP4 hợp lệ.")
+            temporary = output.with_suffix(".mp4.part")
+            try:
+                shutil.copyfile(source, temporary)
+                temporary.replace(output)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return job
+        time.sleep(2)
+    raise ValueError("Hết thời gian chờ MG MUSE. Kiểm tra tác vụ trong MG trước khi chạy lại.")
+
+
 class VideoJobRequest(BaseModel):
+    engine: str = "builtin"
     account_id: Optional[str] = None
     prompts: List[str]
     model: str = "Muse Seedance 2.0"
@@ -344,6 +448,16 @@ def _run_video_job(job_id: str, req: VideoJobRequest, idx: int, paired_img: Opti
 
         # 1. If Muse / OpenRouter / BytePlus API Key is configured and T2V mode, try Seedance 2.0 Video API first
         keyframe: Optional[Path] = Path(paired_img) if paired_img and Path(paired_img).exists() else None
+        if req.engine == "mg_muse_web":
+            result = _run_mg_muse_video(req, prompt, keyframe, out_mp4)
+            _update_job(job_id, {
+                "status": "DONE", "output_path": str(out_mp4), "filename": out_mp4.name,
+                "provider_used": "Muse Web qua MG MUSE", "account_name": result.get("accountName", ""),
+                "proxy_used": result.get("proxyModeLabel", ""), "elapsed": round(time.time() - start_t, 1),
+                "duration": result.get("durationSec") or req.duration,
+            })
+            return
+
         expanded_prompt = expand_character_tags(prompt)[0]
         if req.model in VIDEO_API_MODELS:
             attempted_keys = set()
@@ -796,6 +910,11 @@ def api_create_image_jobs(req: ImageJobRequest):
 
 @app.post("/api/jobs/video")
 def api_create_video_jobs(req: VideoJobRequest):
+    if req.engine == "mg_muse_web":
+        if req.model not in MG_MUSE_MODELS or req.account_id not in (None, "", "AUTO"):
+            raise HTTPException(422, "Chọn một model Muse và để MG MUSE chọn nick trong kho của nó.")
+        if req.duration not in (5, 10, 15, 20, 30):
+            raise HTTPException(422, "MG MUSE hỗ trợ thời lượng 5, 10, 15, 20 hoặc 30 giây.")
     if req.account_id == "AUTO":
         req.account_id = None
     if req.account_id and req.model not in VIDEO_API_MODELS:
@@ -804,7 +923,7 @@ def api_create_video_jobs(req: VideoJobRequest):
         account = next((a for a in load_db()["accounts"] if a["id"] == req.account_id), None)
         if not account or not account.get("api_key") or not account.get("enabled", True) or account.get("status") != "LIVE" or "muse" not in account.get("provider", "").lower() or account.get("provider", "").lower() == "muse web":
             raise HTTPException(422, "Tài khoản được chọn cần là Muse API đang LIVE.")
-    if req.aspect == "auto":
+    if req.aspect == "auto" and req.engine != "mg_muse_web":
         req.aspect = "16:9"
         for ratio in ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9"):
             if re.search(r"(?<!\d)" + ratio + r"(?!\d)", " ".join(req.prompts)):
