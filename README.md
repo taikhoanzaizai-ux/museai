@@ -11,6 +11,12 @@
 - **Upscale** dùng FFmpeg để đổi kích thước video theo khung hình gốc, với các mức 1080p, 2K và 4K. Chọn riêng thư mục nguồn và thư mục lưu.
 - **Tài khoản** đọc được danh sách nếu máy chủ công bố công cụ tương thích. Proxy vận hành trong Muse. Nhật ký QMG có thể xuất TXT.
 
+## MG Muse · Skill
+
+QMG tự nhận cầu MCP từ bộ MG MUSE tại đường dẫn trên ổ D nếu bộ này có sẵn. Mở MG MUSE và hoàn tất kích hoạt, đăng nhập tại ứng dụng đó trước khi dùng. Mục **MG Muse · Skill** cho phép kiểm tra kết nối, xem danh sách Skill và hàng đợi, gửi chủ đề theo mã Skill, và xuất MP4 theo mã tác vụ hoặc mã dự án. Khi tùy chọn **Dùng MG Muse cho các card video và ảnh** bật, các card tạo ảnh và video dùng cầu MG MUSE. Hãy kiểm tra hàng đợi trước khi gửi lại nếu một lệnh hết thời gian chờ.
+
+Bản giải nén có thể lưu hồ sơ Edge trong thư mục `MuseAccounts` cạnh `app.py`. QMG sẽ dùng thư mục này khi nó đã tồn tại.
+
 ## Tạo video qua Muse.ai
 
 Vào **Tài khoản** để tạo hồ sơ Edge và đăng nhập trên Muse.ai. Trong **Văn bản → Video**, chọn **Tạo** hoặc **Chạy tất cả**, rồi chọn thư mục đích. QMG cài Playwright khi cần, gửi từng card vào chat phụ riêng và theo dõi tối đa 3 card trong một nhóm. QMG lưu tệp khi Muse trả video hoặc liên kết MP4 nhận diện được trong chat. Nếu không thấy MP4 trong thời hạn theo dõi, dùng URL chat trong **Kết quả** để kiểm tra. Nếu hồ sơ Edge đang mở, đóng cửa sổ của hồ sơ đó để QMG có thể mở lại bằng Playwright.
