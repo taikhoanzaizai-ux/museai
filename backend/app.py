@@ -1861,6 +1861,21 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
         default_url = "https://elevenlabs.io/"
 
     url = "https://muse.ai/" if prov == "muse web" else str(payload.get("url") or default_url).strip()
+    webmail = payload.get("webmail")
+    if webmail:
+        if prov != "muse web" or not isinstance(webmail, str):
+            raise HTTPException(422, "Chọn một hồ sơ Muse Web để mở hộp thư.")
+        try:
+            address = urlsplit(webmail.strip())
+            if (
+                address.scheme != "https" or not address.hostname
+                or address.username is not None or address.password is not None
+                or address.query or address.fragment or re.search(r"\s", webmail.strip())
+            ):
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(422, "Nhập địa chỉ HTTPS của trang đăng nhập hộp thư, không kèm mã hoặc khóa.") from None
+        url = webmail.strip()
     proxy_args, proxy_auth = [], False
     if prov == "muse web":
         proxy_args, proxy_auth = muse_web_proxy_args(
@@ -1875,17 +1890,37 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     ]
-    for b in browsers:
-        if Path(b).exists():
+    preference = profile_dir / "qmg-browser.json"
+    with _job_lock:
+        try:
+            pinned = json.loads(preference.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pinned = {}
+        browser = pinned.get("browser")
+        if browser and (browser not in browsers or not Path(browser).is_file()):
+            raise HTTPException(409, "Trình duyệt của hồ sơ này không còn ở đường dẫn đã lưu.")
+        if not browser:
+            browser = next((candidate for candidate in browsers if Path(candidate).is_file()), None)
+        if browser:
+            profile = pinned.get("profile")
+            if not profile:
+                try:
+                    state = json.loads((profile_dir / "Local State").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    state = {}
+                last_used = state.get("profile", {}).get("last_used", "Default")
+                profile = last_used if re.fullmatch(r"Default|Profile [0-9]+", str(last_used)) else "Default"
             subprocess.Popen([
-                b,
-                f"--user-data-dir={str(profile_dir)}",
+                browser,
+                f"--user-data-dir={profile_dir}",
+                f"--profile-directory={profile}",
                 "--no-first-run",
-                "--new-window",
                 *proxy_args,
                 url,
             ])
-            add_log("INFO", "Tài Khoản", f"Đã mở cửa sổ trình duyệt phân vùng riêng cho {acc['name']} ({url})")
+            if not pinned:
+                preference.write_text(json.dumps({"browser": browser, "profile": profile}), encoding="utf-8")
+            add_log("INFO", "Tài Khoản", f"Đã mở {'hộp thư' if webmail else 'trình duyệt'} cho {acc['name']}")
             return {"ok": True, "url": url, "profile_dir": str(profile_dir), "proxy_auth": proxy_auth}
 
     raise HTTPException(status_code=500, detail="Không tìm thấy Edge hoặc Chrome trên máy.")

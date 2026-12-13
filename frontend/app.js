@@ -841,7 +841,7 @@ async function loadAccounts() {
           <div class="row-flex">
             <button class="btn btn-sm" title="Mở cửa sổ trình duyệt phân vùng riêng để đăng nhập thủ công cho tài khoản này" onclick="openAccountWeb(${jsArg(a.id)})">🌐 Web</button>
             ${isMuseWeb && (a.uid || a.name || "").includes("@") ? `<button class="btn btn-sm" onclick="openMuseWithEmail(${jsArg(a.id)}, ${jsArg(a.uid || a.name)})">Web + sao chép email</button>` : ""}
-            ${isMuseWeb ? '<button class="btn btn-sm" onclick="openMuseOtp()">Mã OTP</button>' : ""}
+            ${isMuseWeb ? `<button class="btn btn-sm" onclick="openMuseWebmail(${jsArg(a.id)})">Mở hộp thư</button>` : ""}
             <button class="btn btn-sm" title="Đặt làm Tài khoản Chính (★)" onclick="setPrimaryAccount(${jsArg(a.id)})">${isPrimary ? "★" : "☆"}</button>
             <button class="btn btn-sm" title="Đổi sang Proxy trống khác trong Kho Proxy (đưa Proxy cũ vào Cooldown 60s)" onclick="swapAccountProxy(${jsArg(a.id)})">🔄</button>
             <button class="btn btn-sm" title="Sửa Key / Proxy / Hạn mức" onclick="openEditAccountModal(${jsArg(a.id)})">✏️</button>
@@ -1116,41 +1116,19 @@ async function openMuseWithEmail(id, email) {
   }
 }
 
-function openMuseOtp() {
-  openModal(`
-    <div class="card-header"><strong>Mã OTP</strong><button class="btn btn-sm" onclick="closeModal()">×</button></div>
-    <p>Dán mã bạn lấy từ hộp thư, rồi sao chép sang cửa sổ đăng nhập Muse.</p>
-    <label class="field-label" for="muse-otp-code">Mã xác minh</label>
-    <input id="muse-otp-code" type="password" inputmode="numeric" autocomplete="off" maxlength="20">
-    <div class="row-flex" style="margin-top:12px">
-      <button class="btn btn-primary" onclick="copyMuseOtp()">Sao chép mã</button>
-      <button class="btn" onclick="closeModal()">Đóng</button>
-    </div>
-  `);
+async function openMuseWebmail(id) {
+  const key = `muse-webmail-login:${id}`;
+  const address = window.prompt("Địa chỉ HTTPS trang đăng nhập hộp thư", localStorage.getItem(key) || "");
+  if (!address?.trim()) return;
+  if (await openAccountWeb(id, { webmail: address.trim() })) localStorage.setItem(key, address.trim());
 }
 
-async function copyMuseOtp() {
-  const field = document.getElementById("muse-otp-code");
-  const value = field.value.trim().replace(/\s+/g, "");
-  if (!/^\d{4,12}$/.test(value)) return toast("Nhập mã xác minh dạng số.");
-  try {
-    await navigator.clipboard.writeText(value);
-    field.value = "";
-    closeModal();
-    toast("Đã sao chép. Dán mã vào cửa sổ Muse.");
-  } catch {
-    field.focus();
-    field.select();
-    toast("Nhấn Ctrl+C để sao chép mã đang chọn.");
-  }
-}
-
-async function openAccountWeb(id) {
+async function openAccountWeb(id, options = {}) {
   try {
     const r = await api(`/api/accounts/${id}/open-web`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
+      body: JSON.stringify(options),
     });
     if (r.url === "https://muse.ai/") {
       toast(r.proxy_auth ? "Nhập user và pass của proxy trong hộp xác thực của trình duyệt." : "Đã mở Muse Web. Nếu vừa đổi proxy, hãy đóng cửa sổ hồ sơ này rồi mở lại.");
