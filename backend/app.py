@@ -1821,21 +1821,24 @@ def api_check_all_accounts():
     return {"ok": True, "checked": len(db["accounts"])}
 
 
-def muse_web_proxy_args(raw: str, protocol: str) -> list[str]:
+def muse_web_proxy_args(raw: str, protocol: str) -> tuple[list[str], bool]:
     proxy_url = normalize_proxy(raw, protocol)
     if proxy_url is None:
-        return ["--no-proxy-server"]
+        return ["--no-proxy-server"], False
     try:
         proxy = urlsplit(proxy_url)
         if not proxy.hostname or not proxy.port or proxy.path or proxy.query or proxy.fragment:
             raise ValueError()
     except ValueError:
         raise HTTPException(422, "Proxy của hồ sơ Muse không hợp lệ.") from None
-    if proxy.username is not None or proxy.password is not None:
-        raise HTTPException(422, "Muse Web cần proxy không có tên đăng nhập và mật khẩu.")
+    requires_auth = proxy.username is not None or proxy.password is not None
     scheme = "socks5" if proxy.scheme == "socks5h" else proxy.scheme
+    if requires_auth and scheme == "socks5":
+        raise HTTPException(422, "Hồ sơ Web hỗ trợ xác thực cho proxy HTTP/HTTPS. Hãy chọn đúng giao thức của proxy.")
+    if requires_auth and (not proxy.username or not proxy.password):
+        raise HTTPException(422, "Proxy xác thực cần có cả tên đăng nhập và mật khẩu.")
     host = f"[{proxy.hostname}]" if ":" in proxy.hostname else proxy.hostname
-    return [f"--proxy-server={scheme}://{host}:{proxy.port}", "--disable-quic"]
+    return [f"--proxy-server={scheme}://{host}:{proxy.port}", "--disable-quic"], requires_auth
 
 
 @app.post("/api/accounts/{acc_id}/open-web")
@@ -1858,9 +1861,9 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
         default_url = "https://elevenlabs.io/"
 
     url = "https://muse.ai/" if prov == "muse web" else str(payload.get("url") or default_url).strip()
-    proxy_args = []
+    proxy_args, proxy_auth = [], False
     if prov == "muse web":
-        proxy_args = muse_web_proxy_args(
+        proxy_args, proxy_auth = muse_web_proxy_args(
             acc.get("proxy", ""), db["settings"].get("proxy_protocol", "auto")
         )
     profile_dir = BASE_DIR / "data" / "browser_profiles" / account_partition(acc["id"])
@@ -1883,7 +1886,7 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
                 url,
             ])
             add_log("INFO", "Tài Khoản", f"Đã mở cửa sổ trình duyệt phân vùng riêng cho {acc['name']} ({url})")
-            return {"ok": True, "url": url, "profile_dir": str(profile_dir)}
+            return {"ok": True, "url": url, "profile_dir": str(profile_dir), "proxy_auth": proxy_auth}
 
     raise HTTPException(status_code=500, detail="Không tìm thấy Edge hoặc Chrome trên máy.")
 

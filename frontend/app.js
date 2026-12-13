@@ -1113,7 +1113,7 @@ async function openAccountWeb(id) {
       body: JSON.stringify({}),
     });
     if (r.url === "https://muse.ai/") {
-      toast("Đã mở Muse Web. Nếu vừa đổi proxy, hãy đóng cửa sổ hồ sơ này rồi mở lại.");
+      toast(r.proxy_auth ? "Nhập user và pass của proxy trong hộp xác thực của trình duyệt." : "Đã mở Muse Web. Nếu vừa đổi proxy, hãy đóng cửa sổ hồ sơ này rồi mở lại.");
       await loadAccounts();
     } else {
       toast(`🌐 Đã mở cửa sổ trình duyệt phân vùng riêng tới ${r.url}`);
