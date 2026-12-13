@@ -1118,7 +1118,12 @@ async function openMuseWithEmail(id, email) {
 
 async function openMuseWebmail(id) {
   const key = `muse-webmail-login:${id}`;
-  const address = window.prompt("Địa chỉ HTTPS trang đăng nhập hộp thư", localStorage.getItem(key) || "");
+  const saved = localStorage.getItem(key);
+  if (saved) {
+    await openAccountWeb(id, { webmail: saved });
+    return;
+  }
+  const address = window.prompt("Nhập trang đăng nhập webmail HTTPS hoặc lưu trong Sửa tài khoản: email | địa chỉ webmail.", "");
   if (!address?.trim()) return;
   if (await openAccountWeb(id, { webmail: address.trim() })) localStorage.setItem(key, address.trim());
 }
@@ -1229,7 +1234,7 @@ function openEditAccountModal(id) {
       <div><label class="field-label">TÊN GỢI NHỚ</label><input type="text" id="m-acc-name" value="${esc(a.name)}" /></div>
       <div><label class="field-label">KHO / NHÓM</label><select id="m-acc-group">${opts}</select></div>
       <div><label class="field-label">NHÀ CUNG CẤP</label><select id="m-acc-provider">${pOpts}</select></div>
-      <div><label class="field-label">EMAIL / UID</label><input type="text" id="m-acc-uid" value="${esc(a.uid || "")}" /></div>
+      <div><label class="field-label">EMAIL / UID</label><input type="text" id="m-acc-uid" value="${esc([a.uid, a.provider === "Muse Web" ? localStorage.getItem(`muse-webmail-login:${id}`) : null].filter(Boolean).join(" | "))}" /></div>
       <div><label class="field-label">API KEY MỚI (ĐỂ TRỐNG = GIỮ KEY CŨ)</label><input type="password" id="m-acc-key" placeholder="Nhập Key mới nếu muốn thay..." /></div>
       <div><label class="field-label">PROXY RIÊNG</label><input type="text" id="m-acc-proxy" value="${esc(a.proxy || "Trực tiếp")}" /></div>
       <div><label class="field-label">HẠN MỨC / NGÀY</label><input type="number" id="m-acc-limit" value="${a.daily_limit || 100}" min="1" /></div>
