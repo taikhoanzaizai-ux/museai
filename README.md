@@ -19,6 +19,10 @@ Màn **MG Muse · Skill** có ba thẻ **Cấu hình tạo**, **Sản xuất the
 
 Bản giải nén có thể lưu hồ sơ Edge trong thư mục `MuseAccounts` cạnh `app.py`. QMG sẽ dùng thư mục này khi nó đã tồn tại.
 
+## Quản lý hồ sơ Muse
+
+Màn **Tài khoản** có tìm theo nickname, lọc và gán nhóm, mở Edge, mở thư mục hồ sơ và kiểm tra phiên. Kiểm tra phiên mở đúng hồ sơ bằng Playwright và chỉ đánh dấu đăng nhập khi thấy ô chat trên Muse.ai. Đóng cửa sổ của đúng hồ sơ đó trước khi kiểm tra nếu Edge đang giữ phiên. Trạng thái hiển thị là kết quả lần kiểm tra trong phiên QMG hiện tại.
+
 ## Tạo video qua Muse.ai
 
 Vào **Tài khoản** để tạo hồ sơ Edge và đăng nhập trên Muse.ai. Trong **Văn bản → Video**, chọn **Tạo** hoặc **Chạy tất cả**, rồi chọn thư mục đích. QMG cài Playwright khi cần, gửi từng card vào chat phụ riêng và theo dõi tối đa 3 card trong một nhóm. QMG lưu tệp khi Muse trả video hoặc liên kết MP4 nhận diện được trong chat. Nếu không thấy MP4 trong thời hạn theo dõi, dùng URL chat trong **Kết quả** để kiểm tra. Nếu hồ sơ Edge đang mở, đóng cửa sổ của hồ sơ đó để QMG có thể mở lại bằng Playwright.
