@@ -1009,15 +1009,16 @@ function openMuseEmailBatch() {
     <div class="card-header"><strong>Thêm email Muse hàng loạt</strong><button class="btn btn-sm" onclick="closeModal()">×</button></div>
     <label class="field-label" for="muse-batch-group">Kho tài khoản</label>
     <select id="muse-batch-group">${groupOptions}</select>
-    <label class="field-label" for="muse-batch-emails">Mỗi dòng một email, tối đa 200 email</label>
+    <label class="field-label" for="muse-batch-emails">Mỗi dòng: email, email|mật_khẩu hoặc email|link_hộp_thư_OTP. Tối đa 200 email.</label>
     <textarea id="muse-batch-emails" rows="8" placeholder="ten@example.com"></textarea>
-    <p class="muted">Sau khi thêm, gán proxy cho hồ sơ nếu cần rồi bấm Web trên từng dòng để đăng nhập.</p>
+    <p class="muted">Ứng dụng chỉ dùng phần email để tạo hồ sơ. Mật khẩu và link hộp thư được bỏ qua. Bấm Web ở từng dòng để tự đăng nhập và xác minh trong trình duyệt.</p>
     <button class="btn btn-primary" onclick="submitMuseEmailBatch(this)">Thêm hồ sơ</button>
   `);
 }
 
 async function submitMuseEmailBatch(button) {
-  const emails = document.getElementById("muse-batch-emails").value.split(/\r?\n/);
+  const field = document.getElementById("muse-batch-emails");
+  const emails = field.value.split(/\r?\n/).map((line) => line.split("|", 1)[0].trim()).filter(Boolean);
   const group = document.getElementById("muse-batch-group").value || "Kho Chính";
   button.disabled = true;
   try {
@@ -1026,6 +1027,7 @@ async function submitMuseEmailBatch(button) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ emails, group }),
     });
+    field.value = "";
     closeModal();
     await loadAccounts();
     toast(`Đã thêm ${result.created} hồ sơ. Trùng ${result.duplicates} email.`);
