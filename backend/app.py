@@ -112,6 +112,8 @@ class ImageJobRequest(BaseModel):
 class VideoJobRequest(BaseModel):
     prompts: List[str]
     model: str = "Muse Seedance 2.0"
+    mode: str = "batch"
+    copies: int = 1
     aspect: str = "16:9"
     duration: float = 5.0
     resolution: str = "720p"
@@ -309,12 +311,12 @@ def _run_video_job(job_id: str, req: VideoJobRequest, idx: int, paired_img: Opti
             },
             ".mp4",
         )
-        out_mp4 = out_dir / fname
+        out_mp4 = out_dir / f"{Path(fname).stem}_{job_id}.mp4"
 
         # 1. If Muse / OpenRouter / BytePlus API Key is configured and T2V mode, try Seedance 2.0 Video API first
         keyframe: Optional[Path] = Path(paired_img) if paired_img and Path(paired_img).exists() else None
         muse_key, muse_acc, muse_px = pick_account_for_provider("muse_api_key", "MUSE_API_KEY")
-        if muse_key and not keyframe:
+        if req.model == "Muse Seedance 2.0" and muse_key and not keyframe:
             try:
                 import httpx
                 base_url = (db["settings"].get("muse_api_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
@@ -324,7 +326,7 @@ def _run_video_job(job_id: str, req: VideoJobRequest, idx: int, paired_img: Opti
                         headers={"Authorization": f"Bearer {muse_key}", "Content-Type": "application/json"},
                         json={
                             "model": "bytedance/seedance-2.0",
-                            "prompt": prompt,
+                            "prompt": f"{prompt}\nVideo: {req.aspect}, {req.duration:g} seconds, {req.resolution}.",
                             "aspect_ratio": req.aspect,
                             "duration": int(req.duration),
                         },
@@ -739,22 +741,35 @@ def api_create_image_jobs(req: ImageJobRequest):
 
 @app.post("/api/jobs/video")
 def api_create_video_jobs(req: VideoJobRequest):
-    _stop_flag.clear()
     prompts = [p.strip() for p in req.prompts if p and p.strip()]
     if not prompts:
         raise HTTPException(status_code=400, detail="Vui lòng nhập ít nhất 1 prompt video.")
 
-    created = []
+    if not 1 <= req.copies <= 20 or len(prompts) * req.copies > 500:
+        raise HTTPException(422, "Tối đa 20 bản mỗi cảnh và 500 tác vụ mỗi lần.")
+    if not 0 <= req.delay_min <= req.delay_max <= 60:
+        raise HTTPException(422, "Thời gian chờ phải tăng dần và trong khoảng 0–60 giây.")
     pairs = req.pair_images or []
+    if req.mode == "folder" and (len(pairs) != len(prompts) or any(not Path(path).is_file() for path in pairs)):
+        raise HTTPException(422, "Chế độ SLL Folder cần đúng một ảnh có sẵn cho mỗi dòng kịch bản.")
+    items = [
+        (prompt, pairs[index] if index < len(pairs) else None)
+        for index, prompt in enumerate(prompts)
+        for _ in range(req.copies)
+    ]
+    _stop_flag.clear()
+    created = []
     with _job_lock:
         db = load_db()
-        for idx, p in enumerate(prompts):
+        for p, paired_image in items:
             job = {
                 "id": uuid.uuid4().hex[:10],
                 "type": "VIDEO",
                 "status": "QUEUED",
                 "prompt": p,
                 "model": req.model,
+                "paired_image": paired_image,
+                "video_options": req.model_dump(exclude={"prompts", "pair_images", "copies"}),
                 "aspect": req.aspect,
                 "duration": req.duration,
                 "resolution": req.resolution,
@@ -771,7 +786,7 @@ def api_create_video_jobs(req: VideoJobRequest):
         save_db(db)
 
     for idx, job in enumerate(created):
-        p_img = pairs[idx] if idx < len(pairs) else None
+        p_img = job["paired_image"]
         _executor.submit(_run_video_job, job["id"], req, idx, p_img)
     return {"ok": True, "created": len(created), "jobs": created}
 
@@ -800,8 +815,14 @@ def api_retry_error_jobs(job_type: str = "IMAGE"):
             req = ImageJobRequest(prompts=[j["prompt"]], aspect=j.get("aspect", "16:9"), quality=j.get("quality", "2K"), provider="auto")
             _executor.submit(_run_image_job, j["id"], req, idx)
         else:
-            req = VideoJobRequest(prompts=[j["prompt"]], aspect=j.get("aspect", "16:9"), duration=float(j.get("duration", 5)), resolution=j.get("resolution", "720p"))
-            _executor.submit(_run_video_job, j["id"], req, idx, None)
+            options = j.get("video_options") or {
+                "model": j.get("model", "Muse Seedance 2.0"),
+                "aspect": j.get("aspect", "16:9"),
+                "duration": float(j.get("duration", 5)),
+                "resolution": j.get("resolution", "720p"),
+            }
+            req = VideoJobRequest(prompts=[j["prompt"]], **options)
+            _executor.submit(_run_video_job, j["id"], req, idx, j.get("paired_image"))
     return {"ok": True, "retried": retried}
 
 

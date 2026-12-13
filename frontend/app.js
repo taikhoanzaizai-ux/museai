@@ -256,7 +256,7 @@ async function loadJobs() {
       <td>${vids.length - i}</td>
       <td>${statusBadge(j.status)}<div class="muted">${j.elapsed ? j.elapsed + "s" : ""}</div></td>
       <td>${j.thumbnail_path ? `<img class="thumb-mini" src="${fileUrl(j.thumbnail_path)}" onclick="previewMedia('VIDEO',${jsArg(j.output_path)},${jsArg(j.prompt)})" />` : (j.output_path ? `<button class="btn btn-sm" onclick="previewMedia('VIDEO',${jsArg(j.output_path)},${jsArg(j.prompt)})">▶ Phát</button>` : "-")}</td>
-      <td><span class="badge badge-tag">${esc(j.aspect)} · ${j.duration || 5}s</span><div class="muted">${esc(j.resolution || "720p")}</div></td>
+      <td><span class="badge badge-tag">${esc(j.aspect)} · ${j.duration || 5}s</span><div class="muted">${esc(j.resolution || "720p")} · ${esc(j.model || "")}</div></td>
       <td class="muted">${esc(j.provider_used || "")}<div style="font-size:11px;">🛡️ ${esc(j.account_name || "studio_free_01")} · ${esc(j.proxy_used || "Direct IP")}</div></td>
       <td style="max-width:320px;">${esc(j.prompt)}${j.error ? `<div style="color:#f87171;font-size:11px;">${esc(j.error)}</div>` : ""}</td>
       <td>
@@ -379,14 +379,21 @@ function openGuidedTour() {
 }
 
 async function submitVideoJobs() {
+  const mode = getPillVal("vid-mode-pills", "single");
   const lines = document.getElementById("vid-prompt").value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
   if (!lines.length) return toast("Vui lòng nhập ít nhất 1 prompt video!");
   try {
-    await api("/api/jobs/video", {
+    const result = await api("/api/jobs/video", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        prompts: lines,
+        prompts: mode === "single" ? [lines.join("\n")] : lines,
+        mode,
+        model: document.getElementById("vid-model").value,
+        copies: Number(document.getElementById("vid-copies").value),
+        custom_output_dir: document.getElementById("vid-output").value.trim() || null,
+        delay_min: document.getElementById("vid-delay").checked ? 2 : 0,
+        delay_max: document.getElementById("vid-delay").checked ? 5 : 0,
         motion: getPillVal("vid-motion-pills", "auto"),
         aspect: getPillVal("vid-aspect-pills", "16:9"),
         duration: Number(getPillVal("vid-dur-pills", "5")),
@@ -394,7 +401,7 @@ async function submitVideoJobs() {
         pair_images: STATE.vidPairPaths,
       }),
     });
-    toast(`Đã đẩy ${lines.length} tác vụ Tạo Video vào hàng đợi!`);
+    toast(`Đã đẩy ${result.created} tác vụ Tạo Video vào hàng đợi!`);
     loadJobs();
   } catch (e) { toast("Lỗi: " + e.message); }
 }
@@ -1798,6 +1805,17 @@ window.addEventListener("DOMContentLoaded", () => {
     const res = await uploadFiles(e.target.files);
     STATE.imgRefPaths = res.files.map(x => x.path);
     document.getElementById("img-ref-list").innerHTML = res.files.map(x => `<span class="badge badge-done">${esc(x.filename)}</span>`).join("");
+  });
+  document.getElementById("vid-folder-upload").addEventListener("change", async e => {
+    try {
+      const files = Array.from(e.target.files).filter(file => /\.(png|jpe?g|webp|bmp)$/i.test(file.name));
+      files.sort((a, b) => a.webkitRelativePath.localeCompare(b.webkitRelativePath, "vi", { numeric: true }));
+      if (!files.length) return toast("Thư mục chưa có ảnh hỗ trợ.");
+      const result = await uploadFiles(files, "video");
+      STATE.vidPairPaths = result.files.map(file => file.path);
+      document.getElementById("vid-pair-list").textContent = `Đã nạp ${result.files.length} ảnh theo thứ tự tên tệp.`;
+      document.querySelector('#vid-mode-pills [data-val="folder"]').click();
+    } catch (error) { toast(error.message); }
   });
   document.getElementById("vid-pair-upload").addEventListener("change", async e => {
     const res = await uploadFiles(e.target.files);
