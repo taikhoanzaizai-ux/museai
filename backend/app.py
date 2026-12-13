@@ -1841,6 +1841,71 @@ def muse_web_proxy_args(raw: str, protocol: str) -> tuple[list[str], bool]:
     return [f"--proxy-server={scheme}://{host}:{proxy.port}", "--disable-quic"], requires_auth
 
 
+_MUSE_EMAIL_AUTOFILL = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$profile = $env:QMG_AUTOFILL_PROFILE
+$email = $env:QMG_AUTOFILL_EMAIL
+$browser = $env:QMG_AUTOFILL_BROWSER
+$processName = [IO.Path]::GetFileName($browser)
+$dirArg = '--user-data-dir=' + $profile
+$dirPattern = '(?:^|\s)"?' + [regex]::Escape($dirArg) + '(?:"|\s|$)'
+$desktop = [Windows.Automation.AutomationElement]::RootElement
+$children = [Windows.Automation.TreeScope]::Children
+$descendants = [Windows.Automation.TreeScope]::Descendants
+$all = [Windows.Automation.Condition]::TrueCondition
+$deadline = [DateTime]::UtcNow.AddSeconds(90)
+do {
+    $ids = @(Get-CimInstance Win32_Process -Filter "Name='$processName'" |
+        Where-Object { $_.ExecutablePath -eq $browser -and $_.CommandLine -match $dirPattern -and $_.CommandLine -notmatch '--type=' } |
+        ForEach-Object { [int]$_.ProcessId })
+    foreach ($window in $desktop.FindAll($children, $all)) {
+        if ($window.Current.ProcessId -notin $ids) { continue }
+        $documentCondition = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [Windows.Automation.ControlType]::Document)
+        foreach ($document in $window.FindAll($descendants, $documentCondition)) {
+            $pattern = $null
+            if (!$document.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { continue }
+            if ($pattern.Current.Value -notmatch '^https://muse\.ai/?$') { continue }
+            $editCondition = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [Windows.Automation.ControlType]::Edit)
+            foreach ($inputBox in $document.FindAll($descendants, $editCondition)) {
+                if ($inputBox.Current.Name -notmatch '(?i)mobile number or email|số di động hoặc email|số điện thoại hoặc email') { continue }
+                if (!$inputBox.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { continue }
+                if (!$pattern.Current.IsReadOnly -and !$pattern.Current.Value) { $pattern.SetValue($email) }
+                exit 0
+            }
+        }
+    }
+    Start-Sleep -Milliseconds 700
+} while ([DateTime]::UtcNow -lt $deadline)
+"""
+
+
+def schedule_muse_email_autofill(browser: str, profile_dir: Path, email: str) -> None:
+    if os.name != "nt" or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return
+    import base64
+    command = base64.b64encode(_MUSE_EMAIL_AUTOFILL.encode("utf-16-le")).decode("ascii")
+    try:
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+            env={
+                **os.environ,
+                "QMG_AUTOFILL_BROWSER": browser,
+                "QMG_AUTOFILL_PROFILE": str(profile_dir),
+                "QMG_AUTOFILL_EMAIL": email,
+            },
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        add_log("WARN", "Tài Khoản", "Không khởi động được bộ điền email. Dùng nút sao chép email.")
+
+
 @app.post("/api/accounts/{acc_id}/open-web")
 def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
     """Open a clean, isolated visible browser profile window for the user to sign in manually."""
@@ -1918,6 +1983,8 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
                 *proxy_args,
                 url,
             ])
+            if prov == "muse web" and not webmail:
+                schedule_muse_email_autofill(browser, profile_dir, (acc.get("uid") or acc.get("name") or "").strip())
             if not pinned:
                 preference.write_text(json.dumps({"browser": browser, "profile": profile}), encoding="utf-8")
             add_log("INFO", "Tài Khoản", f"Đã mở {'hộp thư' if webmail else 'trình duyệt'} cho {acc['name']}")
