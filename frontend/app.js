@@ -1,4 +1,4 @@
-/* Muse Studio Pro — Frontend Controller */
+/* QUÂN MUSE — Frontend Controller */
 const STATE = {
   skills: [],
   selectedSkillId: "sk01_finance_rpm",
@@ -70,7 +70,7 @@ async function api(url, opts = {}) {
 function switchView(view) {
   document.querySelectorAll(".nav-item").forEach(el => el.classList.toggle("active", el.dataset.view === view));
   document.querySelectorAll(".view-section").forEach(el => el.classList.toggle("active", el.id === `view-${view}`));
-  const [title, sub] = VIEW_META[view] || ["Muse Studio Pro", ""];
+  const [title, sub] = VIEW_META[view] || ["QUÂN MUSE", ""];
   document.getElementById("page-title").textContent = title;
   document.getElementById("page-subtitle").textContent = sub;
 
@@ -366,7 +366,7 @@ async function submitTurboBatch() {
 
 function openGuidedTour() {
   openModal(`
-    <div class="card-header"><strong>🧭 Tour Cầm Tay Chỉ Việc 6 Bước — Muse Studio Pro</strong><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
+    <div class="card-header"><strong>🧭 Tour Cầm Tay Chỉ Việc 6 Bước — QUÂN MUSE</strong><button class="btn btn-sm" onclick="closeModal()">✕</button></div>
     <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
       <div class="card" style="margin:0;"><strong>Bước 1 — Đo Máy & Chọn Chủ Đề:</strong> Bấm <code>⚙ Đo Máy</code> ở góc dưới trái để tự tối ưu số luồng CPU/GPU, đổi 6 màu nền Mac ở nút <code>🎨 Giao Diện</code>.</div>
       <div class="card" style="margin:0;"><strong>Bước 2 — Khoá Nhân Vật (@tag):</strong> Vào <code>👤 Gói Nhân Vật</code>, tạo hoặc chọn thư mục ảnh để tạo <code>@tag</code> đồng nhất khuôn mặt.</div>
@@ -500,7 +500,7 @@ async function previewSelectedVoice() {
     const res = await api("/api/tts/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Xin chào! Đây là giọng đọc AI chất lượng cao từ Muse Studio Pro.", voice }),
+      body: JSON.stringify({ text: "Xin chào! Đây là giọng đọc AI chất lượng cao từ QUÂN MUSE.", voice }),
     });
     const player = document.getElementById("voice-preview-player");
     player.src = res.url;
@@ -1846,7 +1846,7 @@ async function updateFromGitHub() {
       status.textContent = `Đang dùng bản mới nhất (${update.version}).`;
       return;
     }
-    status.textContent = `Đang khởi động lại Muse Studio Pro ${update.version}…`;
+    status.textContent = `Đang khởi động lại QUÂN MUSE ${update.version}…`;
     for (let attempt = 0; attempt < 60; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 1000));
       try {

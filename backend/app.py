@@ -1,4 +1,4 @@
-"""Muse Studio Pro — FastAPI Backend Server."""
+"""QUÂN MUSE — FastAPI Backend Server."""
 import concurrent.futures
 import json
 import os
@@ -60,7 +60,7 @@ FRONTEND_DIR.mkdir(parents=True, exist_ok=True)
 
 from . import updater
 
-app = FastAPI(title="Muse Studio Pro", version=".".join(map(str, updater.current_version())))
+app = FastAPI(title="QUÂN MUSE", version=".".join(map(str, updater.current_version())))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -575,7 +575,7 @@ def _run_skill_pipeline(project_id: str, req: SkillRunRequest) -> None:
 def serve_index():
     idx = FRONTEND_DIR / "index.html"
     if not idx.exists():
-        return HTMLResponse("<h1>Muse Studio Pro frontend missing</h1>", status_code=404)
+        return HTMLResponse("<h1>QUÂN MUSE frontend missing</h1>", status_code=404)
     return HTMLResponse(idx.read_text(encoding="utf-8"))
 
 
@@ -686,7 +686,7 @@ async def api_voices(lang: Optional[str] = None, search: Optional[str] = None):
 @app.post("/api/tts/preview")
 def api_tts_preview(req: TTSPreviewRequest):
     out = UPLOADS_DIR / f"tts_preview_{uuid.uuid4().hex[:8]}.mp3"
-    info = synthesize_speech(req.text or "Xin chào! Đây là giọng đọc thử nghiệm từ Muse Studio Pro.", req.voice, out, req.rate)
+    info = synthesize_speech(req.text or "Xin chào! Đây là giọng đọc thử nghiệm từ QUÂN MUSE.", req.voice, out, req.rate)
     return {"ok": True, "audio_path": info["audio_path"], "url": f"/api/file?path={info['audio_path']}"}
 
 
@@ -1296,7 +1296,7 @@ def api_pet_chat(req: PetChatRequest):
     mems = " | ".join(m.get("text", "") for m in ps.get("memories", [])[:5])
 
     sys_p = (
-        "Bạn là Miu Studio — trợ lý sáng tạo AI thân thiện trong Muse Studio Pro. "
+        "Bạn là Miu Studio — trợ lý sáng tạo AI thân thiện trong QUÂN MUSE. "
         f"Ghi nhớ phong cách của người dùng: {mems or 'Ánh sáng điện ảnh 8K, sắc nét'}. "
         "Trả lời ngắn gọn bằng tiếng Việt, và luôn kèm 1 dòng bắt đầu bằng 'PROMPT:' chứa prompt tiếng Anh điện ảnh 8K để người dùng bấm 1 chạm đẩy thẳng sang Tạo Ảnh / Tạo Video."
     )
@@ -1764,10 +1764,10 @@ def update_app(request: Request):
         or origin != f"http://{host}"
         or request.headers.get("sec-fetch-site") not in (None, "same-origin")
     ):
-        raise HTTPException(403, "Chi cap nhat tu cua so Muse Studio Pro.")
+        raise HTTPException(403, "Chi cap nhat tu cua so QUÂN MUSE.")
     restart = getattr(app.state, "restart_after_update", None)
     if restart is None:
-        raise HTTPException(409, "Hay mo Muse Studio Pro bang RUN_MUSE_STUDIO.bat.")
+        raise HTTPException(409, "Hay mo QUÂN MUSE bang RUN_MUSE_STUDIO.bat.")
     if not _update_lock.acquire(blocking=False):
         raise HTTPException(409, "Dang cap nhat.")
     try:

@@ -1,4 +1,4 @@
-"""Launcher script for Muse Studio Pro: starts FastAPI server and opens Desktop App Window."""
+"""Launcher script for QUÂN MUSE: starts FastAPI server and opens Desktop App Window."""
 import os
 import socket
 import subprocess
@@ -73,10 +73,10 @@ def open_when_ready(port: int) -> None:
 if __name__ == "__main__":
     no_browser = "--no-browser" in sys.argv
 
-    # 1. If Muse Studio Pro is already running on DEFAULT_PORT, just open its window!
+    # 1. If QUÂN MUSE is already running on DEFAULT_PORT, just open its window!
     if is_port_open(DEFAULT_PORT) and is_muse_running(DEFAULT_PORT):
         url = f"http://{HOST}:{DEFAULT_PORT}"
-        print(f"Muse Studio Pro da chay san tai {url} — dang mo cua so ung dung...")
+        print(f"QUÂN MUSE da chay san tai {url} — dang mo cua so ung dung...")
         if not no_browser:
             launch_browser_window(url)
         sys.exit(0)
@@ -89,7 +89,7 @@ if __name__ == "__main__":
         threading.Thread(target=open_when_ready, args=(port,), daemon=True).start()
 
     print("====================================================")
-    print(f"  MUSE STUDIO PRO dang chay tai: {url}")
+    print(f"  QUÂN MUSE dang chay tai: {url}")
     print("  Giu cua so nay mo khi su dung phan mem.")
     print("====================================================")
     server = uvicorn.Server(uvicorn.Config(
