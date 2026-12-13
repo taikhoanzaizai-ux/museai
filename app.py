@@ -19,7 +19,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.7"
+VERSION = "0.4.8"
 MUSE_URL = "https://muse.ai/"
 MG_MUSE_ROOT = Path(r"D:\Codex\Quân Muse\TOOL MUSE - AUTO TẠO VIDEO TỪ SKILL\MG_MUSE")
 REPOSITORY = "taikhoanzaizai-ux/museai"
@@ -614,36 +614,43 @@ class CardStudio(StudioServices):
         root.title(f"QMG Muse Studio {VERSION}")
         root.geometry("1270x820")
         root.minsize(950, 640)
-        root.configure(bg="#e9eeec")
+        root.configure(bg="#eef2f7")
         root.protocol("WM_DELETE_WINDOW", self.close_window)
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure("TButton", padding=(10, 6), font=("Segoe UI", 9))
-        style.configure("Accent.TButton", background="#126653", foreground="#ffffff")
-        style.map("Accent.TButton", background=[("active", "#207d66"), ("disabled", "#a4b4ac")])
+        style.configure("Accent.TButton", background="#2159c3", foreground="#ffffff")
+        style.map("Accent.TButton", background=[("active", "#1948a3"), ("disabled", "#a4b4ac")])
         style.configure("Card.TFrame", background="#ffffff")
-        style.configure("Card.TLabel", background="#ffffff", foreground="#172c26")
-        style.configure("Title.TLabel", font=("Segoe UI", 22, "bold"), foreground="#192f28")
-        style.configure("TFrame", background="#e9eeec")
-        style.configure("TLabel", background="#e9eeec", foreground="#192f28")
+        style.configure("Card.TLabel", background="#ffffff", foreground="#172641")
+        style.configure("Title.TLabel", font=("Segoe UI", 22, "bold"), foreground="#172641")
+        style.configure("TFrame", background="#eef2f7")
+        style.configure("TLabel", background="#eef2f7", foreground="#172641")
 
-        side = tk.Frame(root, width=204, bg="#142d27")
+        style.configure("PanelTitle.TLabel", background="#ffffff", foreground="#172641",
+                        font=("Segoe UI", 12, "bold"))
+        style.configure("Muted.TLabel", foreground="#536781")
+        style.configure("Qmg.TNotebook", background="#eef2f7", borderwidth=0)
+        style.configure("Qmg.TNotebook.Tab", padding=(15, 8), font=("Segoe UI", 10))
+        style.map("Qmg.TNotebook.Tab", background=[("selected", "#ffffff"), ("!selected", "#dfe7f4")])
+
+        side = tk.Frame(root, width=204, bg="#14233b")
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
         tk.Label(side, text="QMG\nMuse Studio", justify="left", anchor="w", padx=19, pady=16,
-                 bg="#142d27", fg="#ffffff", font=("Segoe UI", 17, "bold")).pack(fill="x")
+                 bg="#14233b", fg="#ffffff", font=("Segoe UI", 17, "bold")).pack(fill="x")
         self.nav = {}
         for heading, pages in [
             ("SẢN XUẤT", ("text", "image", "character", "still", "workflow", "mg")),
             ("CÔNG CỤ", ("youtube", "voice", "upscale")),
             ("KẾT NỐI", ("accounts", "proxy", "settings")),
         ]:
-            tk.Label(side, text=heading, anchor="w", padx=19, pady=6, bg="#142d27",
-                     fg="#a6cbc0", font=("Segoe UI", 8, "bold")).pack(fill="x", pady=(8, 0))
+            tk.Label(side, text=heading, anchor="w", padx=19, pady=6, bg="#14233b",
+                     fg="#abc2e3", font=("Segoe UI", 8, "bold")).pack(fill="x", pady=(8, 0))
             for page in pages:
                 button = tk.Button(side, text=PAGES[page], anchor="w", padx=19, pady=6,
-                                   relief="flat", bd=0, bg="#142d27", fg="white",
-                                   activebackground="#285349", activeforeground="white",
+                                   relief="flat", bd=0, bg="#14233b", fg="white",
+                                   activebackground="#253b5d", activeforeground="white",
                                    command=lambda key=page: self.show_page(key))
                 button.pack(fill="x", padx=5)
                 self.nav[page] = button
@@ -675,7 +682,7 @@ class CardStudio(StudioServices):
         self.sync_cards()
         self.page = page
         for key, button in self.nav.items():
-            button.configure(bg="#276351" if key == page else "#142d27")
+            button.configure(bg="#25467b" if key == page else "#14233b")
         for child in self.body.winfo_children():
             child.destroy()
         self.submit = self.discover_button = self.stop_button = None
@@ -706,17 +713,27 @@ class CardStudio(StudioServices):
             self.button(toolbar, "Thêm thư mục ảnh", self.import_images)
         if self.page in ("character", "still"):
             self.button(toolbar, "Kho ảnh tham chiếu", self.edit_library)
-        self.button(toolbar, "Mở dự án", self.load_project, side="right")
-        self.button(toolbar, "Lưu dự án", self.save_project, side="right")
+        project = ttk.Frame(self.body)
+        project.pack(fill="x", pady=(5, 0))
+        self.button(project, "Mở dự án", self.load_project, side="right")
+        self.button(project, "Lưu dự án", self.save_project, side="right")
+        uses_bridge = self.use_mg.get() and self.page in ("text", "image", "character", "still")
+        if self.page in ("text", "image", "character", "still"):
+            ttk.Label(project, text="Nguồn tạo: MG Muse" if uses_bridge else "Nguồn tạo: Muse",
+                      style="Muted.TLabel").pack(side="left")
+            self.button(project, "Cấu hình MG Muse", lambda: self.show_page("mg"))
         options = ttk.Frame(self.body)
         options.pack(fill="x", pady=(7, 10))
         if self.page in ("text", "image", "character", "still", "workflow"):
             ttk.Label(options, text="Tỷ lệ").pack(side="left")
-            ttk.Combobox(options, textvariable=self.ratio, values=("9:16", "16:9", "1:1", "4:5"),
-                         width=6, state="readonly").pack(side="left", padx=(5, 12))
-            ttk.Label(options, text="Số đầu ra").pack(side="left")
-            ttk.Combobox(options, textvariable=self.count, values=(1, 2, 3, 4), width=4,
-                         state="readonly").pack(side="left", padx=(5, 12))
+            ttk.Combobox(options, textvariable=self.ratio, values=("9:16", "16:9", "1:1", "4:3", "3:4", "21:9", "auto") if uses_bridge
+                         else ("9:16", "16:9", "1:1", "4:5"), width=6, state="readonly").pack(side="left", padx=(5, 12))
+            if uses_bridge:
+                self.mg_quick_options(options, image=self.page == "still")
+            else:
+                ttk.Label(options, text="Số đầu ra").pack(side="left")
+                ttk.Combobox(options, textvariable=self.count, values=(1, 2, 3, 4), width=4,
+                             state="readonly").pack(side="left", padx=(5, 12))
             ttk.Label(options, text="Tiền tố").pack(side="left")
             ttk.Entry(options, textvariable=self.prefix).pack(side="left", fill="x", expand=True, padx=6)
         self.button(options, "Xóa card", self.clear_board, side="right")
@@ -731,7 +748,7 @@ class CardStudio(StudioServices):
 
         pane = ttk.Frame(self.body)
         pane.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(pane, bg="#dfe8e3", highlightthickness=0)
+        self.canvas = tk.Canvas(pane, bg="#e4eaf3", highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True)
         scroll = ttk.Scrollbar(pane, command=self.canvas.yview)
         scroll.pack(side="right", fill="y")
@@ -772,10 +789,10 @@ class CardStudio(StudioServices):
                       "Văn bản đọc" if card["mode"] == "voice" else "Prompt", style="Card.TLabel").pack(
                           anchor="w", pady=(7, 3))
             editor = tk.Text(frame, width=26, height=5, wrap="word", font=("Segoe UI", 10),
-                             bg="#f5f8f6", fg="#142d27", relief="flat", padx=8, pady=7)
+                             bg="#f6f8fc", fg="#14233b", relief="flat", padx=8, pady=7)
             editor.pack(fill="x")
             editor.insert("1.0", card["prompt"])
-            output = tk.Label(frame, text="ĐẦU RA\n" + card["state"], bg="#dfede8", fg="#174c3c",
+            output = tk.Label(frame, text="ĐẦU RA\n" + card["state"], bg="#e8f0ff", fg="#24477e",
                               font=("Segoe UI", 10, "bold"), justify="center", height=4, wraplength=240)
             output.pack(fill="x", pady=(10, 0))
             actions = ttk.Frame(frame, style="Card.TFrame")
@@ -1149,54 +1166,76 @@ class CardStudio(StudioServices):
         if messagebox.askyesno("Gửi tới Muse", f"Gửi {len(jobs)} card theo thứ tự đang hiển thị?"):
             self.start_card_job(spec, self.send_cards, jobs)
 
+    def mg_quick_options(self, row, image=False):
+        if image:
+            fields = (("Model", self.mg_image_model, ("muse_spark", "muse_image_2k", "seedream_4"), 15),
+                      ("Độ nét", self.mg_image_resolution, ("2k", "4k"), 5))
+        else:
+            fields = (("Model", self.mg_video_model, ("muse_spark", "muse_seedance_2", "muse_fast", "muse_cinema"), 17),
+                      ("Giây", self.mg_clip_seconds, (5, 10, 15, 20, 30), 4),
+                      ("Độ nét", self.mg_video_resolution, ("720p", "1080p"), 6))
+        for label, variable, values, width in fields:
+            ttk.Label(row, text=label).pack(side="left", padx=(0, 4))
+            ttk.Combobox(row, textvariable=variable, values=values, width=width,
+                         state="readonly").pack(side="left", padx=(0, 10))
+
     def build_mg_page(self):
-        ttk.Checkbutton(self.body, text="Dùng MG Muse cho các card video và ảnh",
-                        variable=self.use_mg).pack(anchor="w", pady=5)
-        row = ttk.Frame(self.body)
+        connection = ttk.Frame(self.body, style="Card.TFrame", padding=12)
+        connection.pack(fill="x", pady=(0, 12))
+        header = ttk.Frame(connection, style="Card.TFrame")
+        header.pack(fill="x")
+        ttk.Label(header, text="Kết nối MG Muse", style="PanelTitle.TLabel").pack(side="left")
+        self.button(header, "Kiểm tra kết nối", lambda: self.mg_action("mg_muse_system_status", {}),
+                    accent=True, side="right")
+        row = ttk.Frame(connection, style="Card.TFrame")
+        row.pack(fill="x", pady=(5, 0))
+        ttk.Entry(row, textvariable=self.mg_bridge).pack(side="left", fill="x", expand=True)
+        self.button(row, "Chọn cầu MCP", lambda: self.pick_path(self.mg_bridge, "*.exe"), side="right")
+        ttk.Checkbutton(connection, text="Dùng MG Muse cho card ảnh và video",
+                        variable=self.use_mg).pack(anchor="w", pady=(6, 0))
+
+        sections = ttk.Notebook(self.body, style="Qmg.TNotebook")
+        sections.pack(fill="both", expand=True)
+        setup, skill, jobs = (ttk.Frame(sections, padding=16) for _ in range(3))
+        for panel, label in ((setup, "Cấu hình tạo"), (skill, "Sản xuất theo Skill"), (jobs, "Hàng đợi và MP4")):
+            sections.add(panel, text=label)
+
+        for label, image in (("Video", False), ("Ảnh", True)):
+            group = ttk.LabelFrame(setup, text=label, padding=9)
+            group.pack(fill="x", pady=(0, 8))
+            row = ttk.Frame(group)
+            row.pack(fill="x")
+            self.mg_quick_options(row, image=image)
+        row = ttk.Frame(setup)
         row.pack(fill="x")
-        ttk.Entry(row, textvariable=self.mg_bridge).pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.button(row, "Chọn cầu MCP", lambda: self.pick_path(self.mg_bridge, "*.exe"))
-        row = ttk.Frame(self.body)
-        row.pack(fill="x", pady=5)
-        for label, tool in (("Kiểm tra kết nối", "mg_muse_system_status"),
-                            ("Danh sách Skill", "mg_muse_list_pro_skills"),
-                            ("Trạng thái hàng đợi", "mg_muse_get_jobs_status"),
-                            ("Kho @tag", "mg_muse_list_characters")):
-            self.button(row, label, lambda name=tool: self.mg_action(name, {}))
-        for options in (
-            (("Model video", self.mg_video_model, ("muse_spark", "muse_seedance_2", "muse_fast", "muse_cinema")),
-             ("Số giây", self.mg_clip_seconds, (5, 10, 15, 20, 30)),
-             ("Độ phân giải", self.mg_video_resolution, ("720p", "1080p"))),
-            (("Model ảnh", self.mg_image_model, ("muse_spark", "muse_image_2k", "seedream_4")),
-             ("Độ phân giải ảnh", self.mg_image_resolution, ("2k", "4k"))),
-        ):
-            row = ttk.Frame(self.body)
-            row.pack(fill="x", pady=3)
-            for label, variable, values in options:
-                ttk.Label(row, text=label).pack(side="left", padx=(0, 5))
-                ttk.Combobox(row, textvariable=variable, values=values,
-                             width=max(8, max(len(str(v)) for v in values)), state="readonly").pack(
-                                 side="left", padx=(0, 12))
-        row = ttk.Frame(self.body)
-        row.pack(fill="x", pady=3)
-        ttk.Label(row, text="Ngôn ngữ thoại (để trống: theo prompt)").pack(side="left", padx=(0, 5))
-        ttk.Entry(row, textvariable=self.mg_voice_lang, width=22).pack(side="left")
-        ttk.Label(self.body, text="Mã Skill từ danh sách").pack(anchor="w", pady=(12, 0))
-        ttk.Entry(self.body, textvariable=self.mg_skill, width=46).pack(anchor="w", pady=3)
-        ttk.Label(self.body, text="Chủ đề video").pack(anchor="w")
-        ttk.Entry(self.body, textvariable=self.mg_topic).pack(fill="x", pady=3)
-        ttk.Label(self.body, text="Thời lượng dự kiến (giây)").pack(anchor="w")
-        ttk.Spinbox(self.body, from_=1, to=3600, textvariable=self.mg_duration, width=9).pack(anchor="w", pady=3)
-        self.button(self.body, "Tạo video theo Skill", self.run_mg_skill, accent=True)
-        ttk.Label(self.body, text="Lấy MP4 theo mã tác vụ hoặc mã dự án").pack(anchor="w", pady=(12, 0))
+        ttk.Label(row, text="Ngôn ngữ thoại").pack(side="left")
+        ttk.Entry(row, textvariable=self.mg_voice_lang, width=12).pack(side="left", padx=8)
+        ttk.Label(row, text="Để trống dùng theo prompt", style="Muted.TLabel").pack(side="left")
+        self.button(setup, "Kho @tag", lambda: self.mg_action("mg_muse_list_characters", {}))
+
+        self.button(skill, "Xem danh sách Skill", lambda: self.mg_action("mg_muse_list_pro_skills", {}))
+        fields = ttk.Frame(skill)
+        fields.pack(fill="x", pady=(8, 4))
+        for label, variable in (("Mã Skill", self.mg_skill), ("Chủ đề video", self.mg_topic)):
+            ttk.Label(fields, text=label).pack(anchor="w", pady=(4, 0))
+            ttk.Entry(fields, textvariable=variable).pack(fill="x", pady=(2, 4))
+        row = ttk.Frame(skill)
+        row.pack(fill="x")
+        ttk.Label(row, text="Thời lượng (giây)").pack(side="left")
+        ttk.Spinbox(row, from_=1, to=3600, textvariable=self.mg_duration, width=7).pack(side="left", padx=8)
+        self.button(row, "Tạo video theo Skill", self.run_mg_skill, accent=True)
+
+        self.button(jobs, "Xem trạng thái hàng đợi", lambda: self.mg_action("mg_muse_get_jobs_status", {}))
+        fields = ttk.Frame(jobs)
+        fields.pack(fill="x", pady=8)
         for label, variable in (("Mã tác vụ", self.mg_job_id), ("Mã dự án", self.mg_project_id)):
-            ttk.Label(self.body, text=label).pack(anchor="w")
-            ttk.Entry(self.body, textvariable=variable, width=46).pack(anchor="w", pady=3)
-        self.button(self.body, "Lấy MP4", self.export_mg_video)
-        row = ttk.Frame(self.body)
-        row.pack(fill="x", pady=5)
-        ttk.Entry(row, textvariable=self.mg_retry_prompt).pack(side="left", fill="x", expand=True, padx=(0, 7))
-        self.button(row, "Sửa prompt và tạo lại tác vụ", self.retry_mg_video)
+            ttk.Label(fields, text=label).pack(anchor="w", pady=(4, 0))
+            ttk.Entry(fields, textvariable=variable).pack(fill="x", pady=(2, 4))
+        self.button(jobs, "Lấy MP4", self.export_mg_video, accent=True)
+        retry = ttk.Frame(jobs)
+        retry.pack(fill="x", pady=(8, 0))
+        ttk.Entry(retry, textvariable=self.mg_retry_prompt).pack(side="left", fill="x", expand=True, padx=(0, 7))
+        self.button(retry, "Sửa prompt và tạo lại", self.retry_mg_video)
 
     def mg_action(self, name, args):
         if self.running:
