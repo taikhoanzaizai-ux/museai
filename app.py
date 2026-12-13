@@ -19,7 +19,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.9"
+VERSION = "0.5.0"
 MUSE_URL = "https://muse.ai/"
 MG_MUSE_ROOT = Path(r"D:\Codex\Quân Muse\TOOL MUSE - AUTO TẠO VIDEO TỪ SKILL\MG_MUSE")
 REPOSITORY = "taikhoanzaizai-ux/museai"
@@ -334,6 +334,8 @@ class StudioServices:
 
 
 PAGES = {
+    "overview": "Tổng quan", "assets": "Kho tài sản @tag",
+    "media": "Thư viện thành phẩm", "merge": "Âm thanh và ghép clip",
     "mg": "MG Muse · Skill",
     "text": "Văn bản → Video", "image": "Ảnh → Video",
     "character": "Video đồng nhất", "still": "Ảnh theo kịch bản",
@@ -596,7 +598,13 @@ class CardStudio(StudioServices):
         self.resolution = tk.StringVar(value="1080p")
         self.speech_rate = tk.IntVar(value=0)
         self.ffmpeg = tk.StringVar(value=r"D:\Codex\Muse\ffmpeg\bin\ffmpeg.exe")
-        self.page = "text"
+        self.page = "overview"
+        self.media_dirs = []
+        self.merge_sources = []
+        self.merge_normalize = tk.BooleanVar(value=True)
+        self.asset_tag = tk.StringVar()
+        self.asset_name = tk.StringVar()
+        self.asset_prompt = tk.StringVar()
         portable_accounts = Path(__file__).resolve().parent / "MuseAccounts"
         local_accounts = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "QMG Muse Studio" / "MuseAccounts"
         self.muse_profiles = MuseProfiles(portable_accounts if portable_accounts.is_dir() else local_accounts)
@@ -653,14 +661,15 @@ class CardStudio(StudioServices):
                  bg="#14233b", fg="#ffffff", font=("Segoe UI", 17, "bold")).pack(fill="x")
         self.nav = {}
         for heading, pages in [
-            ("SẢN XUẤT", ("text", "image", "character", "still", "workflow", "mg")),
+            ("SẢN XUẤT", ("overview", "text", "image", "character", "still", "workflow", "mg")),
+            ("THƯ VIỆN", ("assets", "media", "merge")),
             ("CÔNG CỤ", ("youtube", "voice", "upscale")),
             ("KẾT NỐI", ("accounts", "proxy", "settings")),
         ]:
-            tk.Label(side, text=heading, anchor="w", padx=19, pady=6, bg="#14233b",
+            tk.Label(side, text=heading, anchor="w", padx=19, pady=4, bg="#14233b",
                      fg="#abc2e3", font=("Segoe UI", 8, "bold")).pack(fill="x", pady=(8, 0))
             for page in pages:
-                button = tk.Button(side, text=PAGES[page], anchor="w", padx=19, pady=6,
+                button = tk.Button(side, text=PAGES[page], anchor="w", padx=19, pady=4,
                                    relief="flat", bd=0, bg="#14233b", fg="white",
                                    activebackground="#253b5d", activeforeground="white",
                                    command=lambda key=page: self.show_page(key))
@@ -681,7 +690,7 @@ class CardStudio(StudioServices):
         self.results = self.text_box(self.log_panel, readonly=True)
         self.body = ttk.Frame(main)
         self.body.pack(fill="both", expand=True)
-        self.show_page("text")
+        self.show_page("overview")
         self.root.after(80, self.poll)
 
     def button(self, parent, label, command, accent=False, side="left"):
@@ -701,6 +710,14 @@ class CardStudio(StudioServices):
         ttk.Label(self.body, text=PAGES[page], style="Title.TLabel").pack(anchor="w", pady=(0, 9))
         if page in self.boards:
             self.build_board()
+        elif page == "overview":
+            self.build_overview()
+        elif page == "assets":
+            self.build_asset_library()
+        elif page == "media":
+            self.build_media_library()
+        elif page == "merge":
+            self.build_merge()
         elif page == "settings":
             self.build_settings()
         elif page == "mg":
@@ -713,6 +730,221 @@ class CardStudio(StudioServices):
             ttk.Label(self.body, text="Proxy tùy chọn do người dùng cấu hình trong ứng dụng Muse.").pack(anchor="w")
             self.button(self.body, "Cấu hình kết nối MCP", lambda: self.show_page("settings"))
         self.set_busy(self.running)
+
+    def build_overview(self):
+        cards = [card for board in self.boards.values() for card in board]
+        results = [(card, output_files(card["result"])) for card in cards]
+        try:
+            profiles = str(len(self.muse_profiles.list()))
+        except (OSError, ValueError):
+            profiles = "—"
+        metric_row = ttk.Frame(self.body)
+        metric_row.pack(fill="x")
+        for column, (label, value) in enumerate((
+            ("Card có nội dung", sum(bool(c["prompt"].strip() or c["files"]) for c in cards)),
+            ("Tệp đã xác nhận", len({path for _, files in results for path in files})),
+            ("Hồ sơ Muse", profiles),
+        )):
+            metric_row.columnconfigure(column, weight=1, uniform="metric")
+            panel = ttk.Frame(metric_row, style="Card.TFrame", padding=14)
+            panel.grid(row=0, column=column, sticky="nsew", padx=(0, 8))
+            ttk.Label(panel, text=str(value), style="PanelTitle.TLabel").pack(anchor="w")
+            ttk.Label(panel, text=label, style="Card.TLabel").pack(anchor="w", pady=(5, 0))
+        actions = ttk.Frame(self.body)
+        actions.pack(fill="x", pady=12)
+        for label, page in (("Tạo video", "text"), ("Tạo ảnh", "still"), ("Chạy Skill", "mg"),
+                            ("Tài khoản", "accounts")):
+            self.button(actions, label, lambda key=page: self.show_page(key), accent=page == "text")
+        ttk.Label(self.body, text="Kết quả có tệp trong phiên", style="Muted.TLabel").pack(anchor="w", pady=(4, 5))
+        listing = ttk.Treeview(self.body, columns=("category", "file"), show="headings", height=8)
+        listing.heading("category", text="Loại")
+        listing.heading("file", text="Tệp")
+        listing.column("category", width=175, stretch=False)
+        listing.pack(fill="both", expand=True)
+        paths = {}
+        for card, files in results:
+            for path in files:
+                item = listing.insert("", "end", values=(PAGES[card["mode"]], path.name))
+                paths[item] = path
+        listing.bind("<Double-1>", lambda event: self.open_media(paths[listing.identify_row(event.y)])
+                     if listing.identify_row(event.y) in paths else None)
+
+    def build_asset_library(self):
+        actions = ttk.Frame(self.body)
+        actions.pack(fill="x", pady=(0, 10))
+        self.button(actions, "Xem kho MG Muse", lambda: self.mg_action("mg_muse_list_characters", {}),
+                    accent=True)
+        self.button(actions, "Thêm ảnh vào dự án", self.edit_library)
+        group = ttk.LabelFrame(self.body, text="Lưu gói tài sản trong MG Muse", padding=12)
+        group.pack(fill="x", pady=(0, 10))
+        for label, value in (("Tên @tag", self.asset_tag), ("Tên hiển thị", self.asset_name),
+                             ("Mô tả tham chiếu", self.asset_prompt)):
+            ttk.Label(group, text=label).pack(anchor="w")
+            ttk.Entry(group, textvariable=value).pack(fill="x", pady=(2, 7))
+        self.button(group, "Lưu gói @tag", self.save_mg_asset, accent=True, side="bottom")
+        ttk.Label(self.body, text="Ảnh tham chiếu trong dự án").pack(anchor="w", pady=(5, 4))
+        library = tk.Listbox(self.body, height=7)
+        library.pack(fill="both", expand=True)
+        for path in self.references:
+            library.insert("end", path)
+        library.bind("<Double-1>", lambda _: self.open_media(Path(library.get(library.curselection()[0])))
+                     if library.curselection() else None)
+
+    def save_mg_asset(self):
+        tag = self.asset_tag.get().strip().lstrip("@")
+        if not re.fullmatch(r"[\w-]{1,40}", tag):
+            messagebox.showerror("Kho @tag", "Nhập một tên tag tối đa 40 ký tự, không có khoảng trắng.")
+            return
+        args = {"tag": tag}
+        for key, value in (("name", self.asset_name.get().strip()), ("prompt", self.asset_prompt.get().strip())):
+            if value:
+                args[key] = value
+        self.mg_action("mg_muse_upsert_character_asset", args)
+
+    def build_media_library(self):
+        actions = ttk.Frame(self.body)
+        actions.pack(fill="x", pady=(0, 7))
+        self.button(actions, "Thêm thư mục đầu ra", self.add_media_directory, accent=True)
+        self.button(actions, "Làm mới", lambda: self.show_page("media"))
+        self.button(actions, "Mở tệp", lambda: self.media_selection(False))
+        self.button(actions, "Đưa vào bàn ghép", lambda: self.media_selection(True))
+        self.media_list = ttk.Treeview(self.body, columns=("name", "type", "folder"), show="headings")
+        for key, label, width in (("name", "Tên tệp", 240), ("type", "Định dạng", 80), ("folder", "Thư mục", 280)):
+            self.media_list.heading(key, text=label)
+            self.media_list.column(key, width=width, stretch=key != "type")
+        self.media_list.pack(fill="both", expand=True)
+        self.media_paths = {}
+        files = {path for board in self.boards.values() for card in board for path in output_files(card["result"])}
+        for directory in self.media_dirs:
+            try:
+                files.update(path for path in directory.iterdir()
+                             if path.is_file() and path.suffix.lower() in MEDIA_SUFFIXES)
+            except OSError as exc:
+                self.log(f"Không đọc được thư mục {directory.name}: {exc}")
+        for path in sorted(files, key=lambda file: (file.name.casefold(), str(file))):
+            item = self.media_list.insert("", "end", values=(path.name, path.suffix.upper()[1:], str(path.parent)))
+            self.media_paths[item] = path
+        self.media_list.bind("<Double-1>", lambda _: self.media_selection(False))
+
+    def add_media_directory(self):
+        path = filedialog.askdirectory(title="Chọn thư mục thành phẩm")
+        if path:
+            directory = Path(path)
+            if directory not in self.media_dirs:
+                self.media_dirs.append(directory)
+            self.show_page("media")
+
+    def media_selection(self, merge):
+        selected = self.media_list.selection()
+        paths = [self.media_paths[item] for item in self.media_list.get_children() if item in selected]
+        if merge:
+            clips = [path for path in paths if path.suffix.lower() in VIDEO_SUFFIXES]
+            if clips:
+                self.merge_sources.extend(clips)
+                self.show_page("merge")
+        elif paths:
+            self.open_media(paths[0])
+
+    def build_merge(self):
+        row = ttk.Frame(self.body)
+        row.pack(fill="x", pady=(0, 7))
+        self.button(row, "Thêm clip", self.add_merge_clips, accent=True)
+        self.button(row, "Lên", lambda: self.edit_merge_list(-1))
+        self.button(row, "Xuống", lambda: self.edit_merge_list(1))
+        self.button(row, "Bỏ clip", lambda: self.edit_merge_list(0))
+        self.submit = self.button(row, "Xuất MP4", self.start_merge, side="right")
+        ttk.Checkbutton(self.body, text="Chuẩn hóa âm lượng đầu ra về −14 LUFS",
+                        variable=self.merge_normalize).pack(anchor="w", pady=(2, 8))
+        self.merge_list = tk.Listbox(self.body, height=11)
+        self.merge_list.pack(fill="both", expand=True)
+        for path in self.merge_sources:
+            self.merge_list.insert("end", path.name)
+
+    def add_merge_clips(self):
+        paths = filedialog.askopenfilenames(filetypes=[("Video", "*.mp4 *.mov *.mkv *.webm *.avi")])
+        if paths:
+            self.merge_sources.extend(Path(path) for path in paths)
+            self.show_page("merge")
+
+    def edit_merge_list(self, step):
+        selection = self.merge_list.curselection()
+        if not selection or self.running:
+            return
+        index = selection[0]
+        if not step:
+            self.merge_sources.pop(index)
+        elif 0 <= index + step < len(self.merge_sources):
+            self.merge_sources[index], self.merge_sources[index + step] = (
+                self.merge_sources[index + step], self.merge_sources[index])
+        self.show_page("merge")
+        if step:
+            self.merge_list.selection_set(max(0, min(len(self.merge_sources)-1, index + step)))
+
+    def start_merge(self):
+        if self.running or not self.merge_sources:
+            return
+        ffmpeg = MG_MUSE_ROOT / "bin" / "ffmpeg.exe"
+        if not ffmpeg.is_file():
+            ffmpeg = Path(self.ffmpeg.get())
+        ffprobe = ffmpeg.with_name("ffprobe.exe")
+        if not ffprobe.is_file():
+            ffprobe = Path(self.ffmpeg.get()).with_name("ffprobe.exe")
+        if not ffmpeg.is_file() or not ffprobe.is_file():
+            messagebox.showerror("Ghép clip", "Cần FFmpeg và FFprobe. Kiểm tra đường dẫn trong mục Upscale.")
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".mp4", filetypes=[("Video MP4", "*.mp4")])
+        if path:
+            output = Path(path)
+            if any(output.resolve() == source.resolve() for source in self.merge_sources):
+                messagebox.showerror("Ghép clip", "Chọn tên đầu ra khác các clip nguồn.")
+                return
+            self.set_busy(True)
+            self.status.set("Đang chuẩn bị clip…")
+            threading.Thread(target=self.merge_video_clips,
+                             args=(ffmpeg, ffprobe, tuple(self.merge_sources), output,
+                                   self.merge_normalize.get(), self.ratio.get()), daemon=True).start()
+
+    def merge_video_clips(self, ffmpeg, ffprobe, clips, output, normalize, ratio):
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        def execute(args):
+            result = subprocess.run([str(arg) for arg in args], capture_output=True,
+                                    creationflags=flags, timeout=900)
+            if result.returncode:
+                raise RuntimeError(result.stderr.decode("utf-8", "replace").strip()[-700:])
+            return result.stdout
+        try:
+            width, height = (1080, 1920) if ratio == "9:16" else (1080, 1080) if ratio == "1:1" else (1920, 1080)
+            with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+                root = Path(scratch)
+                manifest = []
+                for i, clip in enumerate(clips, 1):
+                    self.events.put(("status", f"Đang chuẩn hóa clip {i}/{len(clips)}"))
+                    audio = execute([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+                                     "stream=index", "-of", "csv=p=0", clip]).strip()
+                    part = root / f"clip-{i:04d}.mp4"
+                    extra = [] if audio else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+                    mapping = "0:a:0" if audio else "1:a:0"
+                    execute([ffmpeg, "-v", "error", "-nostdin", "-i", clip, *extra,
+                             "-map", "0:v:0", "-map", mapping,
+                             "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30",
+                             "-af", "apad", "-shortest", "-c:v", "libx264", "-preset", "fast",
+                             "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "2", part])
+                    manifest.append(f"file '{part.name}'")
+                listing = root / "clips.txt"
+                listing.write_text("\n".join(manifest) + "\n", encoding="utf-8")
+                staged = root / "result.mp4"
+                audio_args = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-ar", "48000"] if normalize else ["-c:a", "copy"]
+                execute([ffmpeg, "-v", "error", "-nostdin", "-f", "concat", "-safe", "1", "-i",
+                         listing, "-c:v", "copy", *audio_args, "-movflags", "+faststart", staged])
+                os.replace(staged, output)
+            self.events.put(("merged_file", output))
+            self.events.put(("status", f"Đã ghép {len(clips)} clip · {output.name}"))
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            self.events.put(("log", f"Ghép clip: {exc}"))
+            self.events.put(("status", "Ghép clip chưa hoàn tất"))
+        finally:
+            self.events.put(("idle", None))
 
     def build_board(self):
         toolbar = ttk.Frame(self.body)
@@ -1940,6 +2172,12 @@ try {
                 self.account_checks[profile_id] = (state, time.strftime("%H:%M:%S"))
                 if self.page == "accounts":
                     self.refresh_muse_profiles()
+            elif event == "merged_file":
+                if value.parent not in self.media_dirs:
+                    self.media_dirs.append(value.parent)
+                self.log(f"Đã xuất {value}")
+                if self.page == "media":
+                    self.show_page("media")
             elif event == "account_result":
                 self.show_result({"result": value})
             elif event == "tools":
