@@ -2,6 +2,10 @@
 
 Ứng dụng Windows để xếp card sản xuất và gửi tác vụ qua MCP. Chạy bằng Python 3.11 và Tkinter với lệnh `py -3.11 app.py`.
 
+## Không gian sản xuất
+
+**Tổng quan** đọc số card, tệp và hồ sơ từ dữ liệu QMG. **Kho tài sản @tag** mở danh sách MG Muse, lưu mô tả gói tài sản và thêm ảnh dự án. **Thư viện thành phẩm** đọc tệp từ card và thư mục đã chọn. **Âm thanh và ghép clip** sắp thứ tự và ghép clip cục bộ bằng FFmpeg và FFprobe, với tùy chọn chuẩn hóa −14 LUFS. Chọn tỷ lệ 9:16, 1:1 hoặc 16:9 ở bàn sản xuất trước khi ghép.
+
 ## Sản xuất
 
 - **Văn bản → Video, Ảnh → Video, Video đồng nhất và Ảnh theo kịch bản** có bảng card riêng. Có thể nhập nhiều prompt qua TXT UTF-8, mỗi cảnh cách nhau bằng dòng `---`, nhân đôi, đổi thứ tự và gửi từng card hoặc cả màn.
