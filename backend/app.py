@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -1637,6 +1638,23 @@ def api_check_all_accounts():
     return {"ok": True, "checked": len(db["accounts"])}
 
 
+def muse_web_proxy_args(raw: str, protocol: str) -> list[str]:
+    proxy_url = normalize_proxy(raw, protocol)
+    if proxy_url is None:
+        return ["--no-proxy-server"]
+    try:
+        proxy = urlsplit(proxy_url)
+        if not proxy.hostname or not proxy.port or proxy.path or proxy.query or proxy.fragment:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(422, "Proxy của hồ sơ Muse không hợp lệ.") from None
+    if proxy.username is not None or proxy.password is not None:
+        raise HTTPException(422, "Muse Web cần proxy không có tên đăng nhập và mật khẩu.")
+    scheme = "socks5" if proxy.scheme == "socks5h" else proxy.scheme
+    host = f"[{proxy.hostname}]" if ":" in proxy.hostname else proxy.hostname
+    return [f"--proxy-server={scheme}://{host}:{proxy.port}", "--disable-quic"]
+
+
 @app.post("/api/accounts/{acc_id}/open-web")
 def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
     """Open a clean, isolated visible browser profile window for the user to sign in manually."""
@@ -1657,6 +1675,11 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
         default_url = "https://elevenlabs.io/"
 
     url = "https://muse.ai/" if prov == "muse web" else str(payload.get("url") or default_url).strip()
+    proxy_args = []
+    if prov == "muse web":
+        proxy_args = muse_web_proxy_args(
+            acc.get("proxy", ""), db["settings"].get("proxy_protocol", "auto")
+        )
     profile_dir = BASE_DIR / "data" / "browser_profiles" / sanitize_slug(acc["id"], 24)
     profile_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1673,6 +1696,7 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
                 f"--user-data-dir={str(profile_dir)}",
                 "--no-first-run",
                 "--new-window",
+                *proxy_args,
                 url,
             ])
             add_log("INFO", "Tài Khoản", f"Đã mở cửa sổ trình duyệt phân vùng riêng cho {acc['name']} ({url})")

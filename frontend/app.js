@@ -1015,7 +1015,11 @@ async function openAccountWeb(id) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
-    toast(`🌐 Đã mở cửa sổ trình duyệt phân vùng riêng tới ${r.url}`);
+    if (r.url === "https://muse.ai/") {
+      toast("Đã mở Muse Web. Nếu vừa đổi proxy, hãy đóng cửa sổ hồ sơ này rồi mở lại.");
+    } else {
+      toast(`🌐 Đã mở cửa sổ trình duyệt phân vùng riêng tới ${r.url}`);
+    }
   } catch (e) { toast("Lỗi mở trình duyệt: " + e.message); }
 }
 
