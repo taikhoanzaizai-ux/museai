@@ -19,7 +19,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.6"
+VERSION = "0.4.7"
 MUSE_URL = "https://muse.ai/"
 MG_MUSE_ROOT = Path(r"D:\Codex\Quân Muse\TOOL MUSE - AUTO TẠO VIDEO TỪ SKILL\MG_MUSE")
 REPOSITORY = "taikhoanzaizai-ux/museai"
@@ -599,6 +599,13 @@ class CardStudio(StudioServices):
         self.mg_duration = tk.IntVar(value=60)
         self.mg_job_id = tk.StringVar()
         self.mg_project_id = tk.StringVar()
+        self.mg_video_model = tk.StringVar(value="muse_spark")
+        self.mg_image_model = tk.StringVar(value="muse_image_2k")
+        self.mg_clip_seconds = tk.IntVar(value=10)
+        self.mg_video_resolution = tk.StringVar(value="1080p")
+        self.mg_image_resolution = tk.StringVar(value="2k")
+        self.mg_voice_lang = tk.StringVar()
+        self.mg_retry_prompt = tk.StringVar()
         self.boards = {mode: [new_card(mode)] for mode in CARD_MODES}
         self.boards["youtube"].append(new_card("youtube"))
         self.boards["workflow"] = []
@@ -1153,8 +1160,27 @@ class CardStudio(StudioServices):
         row.pack(fill="x", pady=5)
         for label, tool in (("Kiểm tra kết nối", "mg_muse_system_status"),
                             ("Danh sách Skill", "mg_muse_list_pro_skills"),
-                            ("Trạng thái hàng đợi", "mg_muse_get_jobs_status")):
+                            ("Trạng thái hàng đợi", "mg_muse_get_jobs_status"),
+                            ("Kho @tag", "mg_muse_list_characters")):
             self.button(row, label, lambda name=tool: self.mg_action(name, {}))
+        for options in (
+            (("Model video", self.mg_video_model, ("muse_spark", "muse_seedance_2", "muse_fast", "muse_cinema")),
+             ("Số giây", self.mg_clip_seconds, (5, 10, 15, 20, 30)),
+             ("Độ phân giải", self.mg_video_resolution, ("720p", "1080p"))),
+            (("Model ảnh", self.mg_image_model, ("muse_spark", "muse_image_2k", "seedream_4")),
+             ("Độ phân giải ảnh", self.mg_image_resolution, ("2k", "4k"))),
+        ):
+            row = ttk.Frame(self.body)
+            row.pack(fill="x", pady=3)
+            for label, variable, values in options:
+                ttk.Label(row, text=label).pack(side="left", padx=(0, 5))
+                ttk.Combobox(row, textvariable=variable, values=values,
+                             width=max(8, max(len(str(v)) for v in values)), state="readonly").pack(
+                                 side="left", padx=(0, 12))
+        row = ttk.Frame(self.body)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Ngôn ngữ thoại (để trống: theo prompt)").pack(side="left", padx=(0, 5))
+        ttk.Entry(row, textvariable=self.mg_voice_lang, width=22).pack(side="left")
         ttk.Label(self.body, text="Mã Skill từ danh sách").pack(anchor="w", pady=(12, 0))
         ttk.Entry(self.body, textvariable=self.mg_skill, width=46).pack(anchor="w", pady=3)
         ttk.Label(self.body, text="Chủ đề video").pack(anchor="w")
@@ -1167,6 +1193,10 @@ class CardStudio(StudioServices):
             ttk.Label(self.body, text=label).pack(anchor="w")
             ttk.Entry(self.body, textvariable=variable, width=46).pack(anchor="w", pady=3)
         self.button(self.body, "Lấy MP4", self.export_mg_video)
+        row = ttk.Frame(self.body)
+        row.pack(fill="x", pady=5)
+        ttk.Entry(row, textvariable=self.mg_retry_prompt).pack(side="left", fill="x", expand=True, padx=(0, 7))
+        self.button(row, "Sửa prompt và tạo lại tác vụ", self.retry_mg_video)
 
     def mg_action(self, name, args):
         if self.running:
@@ -1209,6 +1239,16 @@ class CardStudio(StudioServices):
             args = {"job_id": job} if job else {"project_id": project}
             self.mg_action("mg_muse_inspect_and_get_video", {**args, "export_to_folder": folder})
 
+    def retry_mg_video(self):
+        job, prompt = self.mg_job_id.get().strip(), self.mg_retry_prompt.get().strip()
+        if not job or not prompt:
+            messagebox.showerror("MG Muse", "Nhập mã tác vụ và prompt mới cần sửa.")
+            return
+        args = {"job_id": job, "new_prompt": prompt}
+        if self.mg_voice_lang.get().strip():
+            args["voice_lang"] = self.mg_voice_lang.get().strip()
+        self.mg_action("mg_muse_fix_or_retry_job", args)
+
     def submit_mg_cards(self, cards):
         bridge = Path(self.mg_bridge.get().strip())
         if not bridge.is_file() or bridge.name.lower() != "mg-mcp-bridge.exe":
@@ -1227,7 +1267,15 @@ class CardStudio(StudioServices):
             args = {"prompt": prompt, "ratio": ratio}
             if card["files"]:
                 args["refImages"] = card["files"]
-            name = "mg_muse_generate_image" if card["mode"] == "still" else "mg_muse_generate_video"
+            if card["mode"] == "still":
+                name = "mg_muse_generate_image"
+                args.update(model=self.mg_image_model.get(), resolution=self.mg_image_resolution.get())
+            else:
+                name = "mg_muse_generate_video"
+                args.update(model=self.mg_video_model.get(), resolution=self.mg_video_resolution.get(),
+                            durationSec=self.mg_clip_seconds.get())
+                if self.mg_voice_lang.get().strip():
+                    args["voice_lang"] = self.mg_voice_lang.get().strip()
             jobs.append((card, name, args))
         self.start_card_job((str(bridge.resolve()),), self.send_cards, jobs)
 
