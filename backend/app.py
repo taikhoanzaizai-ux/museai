@@ -1497,6 +1497,7 @@ def api_list_accounts(group: Optional[str] = None):
         provider_name = a.get("provider", "").casefold()
         item["video_api_eligible"] = bool(a.get("api_key")) and "muse" in provider_name and provider_name != "muse web"
         if a.get("provider", "").casefold() == "muse web":
+            item["uid"] = (a.get("uid") or "").split("|", 1)[0].strip()
             partition = account_partition(a["id"])
             profile = BASE_DIR / "data" / "browser_profiles" / partition
             item["partition"] = partition
@@ -1715,6 +1716,8 @@ def api_update_account(acc_id: str, req: AccountCreateRequest):
                 a["group"] = req.group.strip() or a["group"]
                 a["provider"] = req.provider.strip() or a["provider"]
                 a["uid"] = req.uid.strip()
+                if a["provider"].casefold() == "muse web":
+                    a["uid"] = a["uid"].split("|", 1)[0].strip()
                 if a["provider"].casefold() == "muse web":
                     a["api_key"] = ""
                     a["status"] = "UNVERIFIED" if a.get("enabled", True) else "PAUSED"
@@ -1989,7 +1992,7 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
                 *browser_urls,
             ])
             if prov == "muse web" and not webmail:
-                schedule_muse_email_autofill(browser, profile_dir, (acc.get("uid") or acc.get("name") or "").strip())
+                schedule_muse_email_autofill(browser, profile_dir, (acc.get("uid") or acc.get("name") or "").split("|", 1)[0].strip())
             if not pinned:
                 preference.write_text(json.dumps({"browser": browser, "profile": profile}), encoding="utf-8")
             add_log("INFO", "Tài Khoản", f"Đã mở {'hộp thư' if webmail else 'trình duyệt'} cho {acc['name']}")

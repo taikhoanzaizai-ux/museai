@@ -1109,7 +1109,7 @@ async function setPrimaryAccount(id) {
 
 async function openMuseWithEmail(id, email) {
   try {
-    await navigator.clipboard.writeText(email);
+    await navigator.clipboard.writeText(email.split("|", 1)[0].trim());
     if (await openAccountWeb(id)) toast("Đã sao chép email. Nhấn Ctrl+V trong ô đăng nhập Muse.");
   } catch {
     toast("Không sao chép được email. Bạn có thể sao chép từ dòng tài khoản.");
@@ -1245,6 +1245,21 @@ function openEditAccountModal(id) {
 }
 
 async function submitEditAccount(id) {
+  const provider = document.getElementById("m-acc-provider").value;
+  const rawUid = document.getElementById("m-acc-uid").value.trim();
+  const [email, rawWebmail] = provider === "Muse Web" ? rawUid.split("|", 2).map(part => part.trim()) : [rawUid];
+  let webmail = null;
+  if (rawWebmail) {
+    try {
+      const address = new URL(rawWebmail);
+      if (address.protocol !== "https:" || address.username || address.password || address.search || address.hash) {
+        throw new Error();
+      }
+      webmail = address.href;
+    } catch {
+      toast("Link hộp thư chưa được lưu. Dùng địa chỉ HTTPS của trang đăng nhập, không kèm mã hoặc khóa.");
+    }
+  }
   try {
     await api(`/api/accounts/${id}`, {
       method: "PUT",
@@ -1253,13 +1268,14 @@ async function submitEditAccount(id) {
         name: document.getElementById("m-acc-name").value.trim(),
         group: document.getElementById("m-acc-group").value,
         provider: document.getElementById("m-acc-provider").value,
-        uid: document.getElementById("m-acc-uid").value.trim(),
+        uid: email,
         api_key: document.getElementById("m-acc-key").value.trim(),
         proxy: document.getElementById("m-acc-proxy").value.trim() || "Trực tiếp",
         daily_limit: Number(document.getElementById("m-acc-limit").value || 100),
         single_use: document.getElementById("m-acc-single").checked,
       }),
     });
+    if (webmail) localStorage.setItem(`muse-webmail-login:${id}`, webmail);
     closeModal();
     toast("✓ Đã cập nhật thông tin tài khoản!");
     loadAccounts();
