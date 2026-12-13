@@ -33,6 +33,9 @@ from .config import (
     get_proxy_usage_map,
     load_db,
     normalize_proxy,
+    mark_proxy_cooldown,
+    reserve_muse_api_account,
+    set_active_account_group,
     pick_account_for_provider,
     pick_free_proxy_from_pool,
     render_filename,
@@ -315,47 +318,52 @@ def _run_video_job(job_id: str, req: VideoJobRequest, idx: int, paired_img: Opti
 
         # 1. If Muse / OpenRouter / BytePlus API Key is configured and T2V mode, try Seedance 2.0 Video API first
         keyframe: Optional[Path] = Path(paired_img) if paired_img and Path(paired_img).exists() else None
-        muse_key, muse_acc, muse_px = pick_account_for_provider("muse_api_key", "MUSE_API_KEY")
-        if req.model == "Muse Seedance 2.0" and muse_key and not keyframe:
-            try:
-                import httpx
-                base_url = (db["settings"].get("muse_api_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
-                with httpx.Client(proxy=muse_px, timeout=120.0) as client:
-                    vr = client.post(
-                        f"{base_url}/videos",
-                        headers={"Authorization": f"Bearer {muse_key}", "Content-Type": "application/json"},
-                        json={
-                            "model": "bytedance/seedance-2.0",
-                            "prompt": f"{prompt}\nVideo: {req.aspect}, {req.duration:g} seconds, {req.resolution}.",
-                            "aspect_ratio": req.aspect,
-                            "duration": int(req.duration),
-                        },
-                    )
-                    if vr.status_code == 200:
-                        vdata = vr.json()
-                        vurl = (vdata.get("data", [{}])[0].get("url") if isinstance(vdata.get("data"), list) else vdata.get("url")) or ""
-                        if vurl:
-                            dl = client.get(vurl)
-                            if dl.status_code == 200 and len(dl.content) > 10000:
-                                out_mp4.write_bytes(dl.content)
-                                elapsed = round(time.time() - start_t, 1)
-                                _update_job(
-                                    job_id,
-                                    {
-                                        "status": "DONE",
-                                        "output_path": str(out_mp4),
-                                        "filename": out_mp4.name,
-                                        "provider_used": "Muse / Seedance 2.0 API",
-                                        "account_name": muse_acc,
-                                        "proxy_used": "Proxy" if muse_px else "Direct IP",
-                                        "duration": probe_duration(out_mp4) or req.duration,
-                                        "elapsed": elapsed,
-                                    },
-                                )
-                                add_log("INFO", "Tạo Video", f"Hoàn tất Seedance 2.0 ({muse_acc}): {out_mp4.name} ({elapsed}s)")
-                                return
-            except Exception as ve:
-                add_log("WARN", "Tạo Video", f"Seedance 2.0 API fallback sang FFmpeg Motion: {ve}")
+        if req.model == "Muse Seedance 2.0" and not keyframe:
+            with reserve_muse_api_account() as reservation:
+                muse_key, muse_acc, muse_px = (reservation[k] for k in ("key", "name", "proxy"))
+                if muse_key:
+                    try:
+                        import httpx
+                        base_url = (db["settings"].get("muse_api_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
+                        with httpx.Client(proxy=muse_px, timeout=120.0) as client:
+                            vr = client.post(
+                                f"{base_url}/videos",
+                                headers={"Authorization": f"Bearer {muse_key}", "Content-Type": "application/json"},
+                                json={
+                                    "model": "bytedance/seedance-2.0",
+                                    "prompt": f"{prompt}\nVideo: {req.aspect}, {req.duration:g} seconds, {req.resolution}.",
+                                    "aspect_ratio": req.aspect,
+                                    "duration": int(req.duration),
+                                },
+                            )
+                            if vr.status_code in (403, 429) and muse_px:
+                                mark_proxy_cooldown(muse_px, reason=f"HTTP {vr.status_code}")
+                            if vr.status_code == 200:
+                                vdata = vr.json()
+                                vurl = (vdata.get("data", [{}])[0].get("url") if isinstance(vdata.get("data"), list) else vdata.get("url")) or ""
+                                if vurl:
+                                    dl = client.get(vurl)
+                                    if dl.status_code == 200 and len(dl.content) > 10000:
+                                        out_mp4.write_bytes(dl.content)
+                                        reservation["saved"] = True
+                                        elapsed = round(time.time() - start_t, 1)
+                                        _update_job(
+                                            job_id,
+                                            {
+                                                "status": "DONE",
+                                                "output_path": str(out_mp4),
+                                                "filename": out_mp4.name,
+                                                "provider_used": "Muse / Seedance 2.0 API",
+                                                "account_name": muse_acc,
+                                                "proxy_used": "Proxy" if muse_px else "Direct IP",
+                                                "duration": probe_duration(out_mp4) or req.duration,
+                                                "elapsed": elapsed,
+                                            },
+                                        )
+                                        add_log("INFO", "Tạo Video", f"Hoàn tất Seedance 2.0 ({muse_acc}): {out_mp4.name} ({elapsed}s)")
+                                        return
+                    except Exception as ve:
+                        add_log("WARN", "Tạo Video", f"Seedance 2.0 API fallback sang FFmpeg Motion: {type(ve).__name__}")
 
         # 2. Use paired image (I2V) or generate keyframe image first (T2V)
         provider_used = "I2V FFmpeg Motion"
@@ -1356,6 +1364,13 @@ def api_pet_chat(req: PetChatRequest):
 
 
 # ----------------------------- Accounts & Pool Rotation -----------------------------
+
+@app.post("/api/accounts/active-group")
+def api_set_active_account_group(payload: Dict[str, str]):
+    if not set_active_account_group(payload.get("group", "ALL")):
+        raise HTTPException(422, "Không tìm thấy kho tài khoản.")
+    return {"ok": True}
+
 
 @app.get("/api/accounts")
 def api_list_accounts(group: Optional[str] = None):

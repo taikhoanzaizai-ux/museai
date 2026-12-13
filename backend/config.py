@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 import os
 import platform
 import re
@@ -410,7 +411,7 @@ def mark_proxy_cooldown(raw_proxy: Optional[str], reason: str = "rate_limit") ->
         found["cooldown_until"] = now_ts + cd_sec
         found["last_reason"] = reason
         save_db(db)
-        add_log("WARN", "Proxy Pool", f"Proxy {raw_proxy[:24]}... vào COOLDOWN {cd_sec}s ({reason})")
+        add_log("WARN", "Proxy Pool", f"Proxy vào COOLDOWN {cd_sec}s ({reason})")
 
 
 def pick_free_proxy_from_pool(db: Dict[str, Any], exclude_norm: Optional[str] = None) -> Optional[str]:
@@ -461,6 +462,87 @@ def swap_account_proxy(acc_id: str, reason: str = "manual_swap") -> Dict[str, An
         save_db(db)
         add_log("INFO", "Proxy Pool", f"Đã đổi Proxy cho {acc['name']}: {new_px[:28]}...")
         return {"ok": True, "account": acc, "new_proxy": new_px}
+
+
+_muse_inflight: set[str] = set()
+
+
+@contextmanager
+def reserve_muse_api_account():
+    """Reserve a compatible account until output is successfully saved."""
+    with _db_lock:
+        db = load_db()
+        settings = db["settings"]
+        protocol = settings.get("proxy_protocol", "auto")
+        common_proxy = normalize_proxy(settings.get("proxy"), protocol)
+        blocked = {
+            normalize_proxy(item.get("proxy"), protocol)
+            for item in db.get("proxy_pool", [])
+            if item.get("status") == "DEAD" or (
+                item.get("status") == "COOLDOWN" and item.get("cooldown_until", 0) > time.time()
+            )
+        }
+        accounts = [
+            account for account in db.get("accounts", [])
+            if "muse" in account.get("provider", "").casefold()
+            and account.get("provider", "").casefold() != "muse web"
+            and (account.get("api_key") or "").strip()
+        ]
+        group = db.get("active_account_group", "ALL")
+        primary = db.get("primary_account_id")
+        candidates = []
+        for account in accounts:
+            proxy = normalize_proxy(account.get("proxy"), protocol) or common_proxy
+            if (
+                account.get("enabled", True) and account.get("status") == "LIVE"
+                and account["id"] not in _muse_inflight
+                and account.get("used_count", 0) < account.get("daily_limit", 999)
+                and proxy not in blocked
+                and (group == "ALL" or account.get("group") == group)
+                and (settings.get("auto_switch_on_quota", True) or not primary or account["id"] == primary)
+            ):
+                candidates.append((account, proxy))
+        candidates.sort(key=lambda item: (
+            item[0]["id"] != primary, item[0].get("used_count", 0), -item[0].get("health", 100),
+        ))
+        account_id = None
+        if candidates:
+            account, proxy = candidates[0]
+            account_id = account["id"]
+            _muse_inflight.add(account_id)
+            result = {"key": account["api_key"].strip(), "name": account["name"], "proxy": proxy}
+        else:
+            key = "" if accounts or common_proxy in blocked else (
+                settings.get("muse_api_key") or os.environ.get("MUSE_API_KEY", "")
+            ).strip()
+            result = {"key": key, "name": "Cài Đặt Chung", "proxy": common_proxy}
+    try:
+        yield result
+    finally:
+        if account_id is not None:
+            with _db_lock:
+                _muse_inflight.discard(account_id)
+                if result.get("saved"):
+                    db = load_db()
+                    account = next((a for a in db["accounts"] if a["id"] == account_id), None)
+                    if account is not None:
+                        account["used_count"] = account.get("used_count", 0) + 1
+                        account["health"] = 100
+                        if (account.get("single_use") or db["settings"].get("one_time_account")) and (
+                            account["used_count"] >= account.get("daily_limit", 999)
+                        ):
+                            account.update(enabled=False, status="PAUSED")
+                        save_db(db)
+
+
+def set_active_account_group(group: str) -> bool:
+    with _db_lock:
+        db = load_db()
+        if group != "ALL" and group not in db["account_groups"]:
+            return False
+        db["active_account_group"] = group
+        save_db(db)
+        return True
 
 
 def pick_account_for_provider(setting_key: str, env_name: str):

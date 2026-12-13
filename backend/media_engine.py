@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from .config import add_log, get_active_proxy, get_api_key, load_db, mark_proxy_cooldown, pick_account_for_provider
+from .config import add_log, get_active_proxy, get_api_key, load_db, mark_proxy_cooldown, pick_account_for_provider, reserve_muse_api_account
 from .ffmpeg_engine import aspect_to_dimensions
 from .skills_22 import get_skill_by_id
 
@@ -249,34 +249,37 @@ def generate_image(
         return {"path": str(output_png), "provider": "Motion Card 2D", "width": w, "height": h, "tags": tags}
 
     # 1.5. Muse / Seedream 4.0 (Official OpenAI-compatible Gateway: Meta API / OpenRouter / BytePlus)
-    muse_key, muse_acc, muse_px = pick_account_for_provider("muse_api_key", "MUSE_API_KEY")
-    if pref in ("auto", "muse", "seedream") and muse_key:
-        try:
-            base_url = (db["settings"].get("muse_api_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
-            size_str = "1920x1080" if aspect == "16:9" else ("1080x1920" if aspect == "9:16" else "1024x1024")
-            with httpx.Client(proxy=muse_px, timeout=60.0) as client:
-                r = client.post(
-                    f"{base_url}/images/generations",
-                    headers={"Authorization": f"Bearer {muse_key}", "Content-Type": "application/json"},
-                    json={"model": "seedream-4-0", "prompt": expanded_prompt, "n": 1, "size": size_str},
-                )
-                if r.status_code in (403, 429) and muse_px:
-                    mark_proxy_cooldown(muse_px, reason=f"HTTP {r.status_code}")
-                if r.status_code == 200:
-                    item = r.json()["data"][0]
-                    if item.get("b64_json"):
-                        img = Image.open(io.BytesIO(base64.b64decode(item["b64_json"]))).convert("RGB")
-                    elif item.get("url"):
-                        img_r = client.get(item["url"])
-                        img = Image.open(io.BytesIO(img_r.content)).convert("RGB")
-                    else:
-                        raise RuntimeError("No image data returned")
-                    img.save(output_png, format="PNG")
-                    return {"path": str(output_png), "provider": "Muse / Seedream 4.0 API", "account_name": muse_acc, "proxy_used": "Proxy" if muse_px else "Direct IP", "width": img.width, "height": img.height, "tags": tags}
-        except Exception as e:
-            if muse_px:
-                mark_proxy_cooldown(muse_px, reason="network_error")
-            add_log("WARN", "ImageAI", f"Muse/Seedream 4.0 API fallback: {e}")
+    if pref in ("auto", "muse", "seedream"):
+        with reserve_muse_api_account() as reservation:
+            muse_key, muse_acc, muse_px = (reservation[k] for k in ("key", "name", "proxy"))
+            if muse_key:
+                try:
+                    base_url = (db["settings"].get("muse_api_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
+                    size_str = "1920x1080" if aspect == "16:9" else ("1080x1920" if aspect == "9:16" else "1024x1024")
+                    with httpx.Client(proxy=muse_px, timeout=60.0) as client:
+                        r = client.post(
+                            f"{base_url}/images/generations",
+                            headers={"Authorization": f"Bearer {muse_key}", "Content-Type": "application/json"},
+                            json={"model": "seedream-4-0", "prompt": expanded_prompt, "n": 1, "size": size_str},
+                        )
+                        if r.status_code in (403, 429) and muse_px:
+                            mark_proxy_cooldown(muse_px, reason=f"HTTP {r.status_code}")
+                        if r.status_code == 200:
+                            item = r.json()["data"][0]
+                            if item.get("b64_json"):
+                                img = Image.open(io.BytesIO(base64.b64decode(item["b64_json"]))).convert("RGB")
+                            elif item.get("url"):
+                                img_r = client.get(item["url"])
+                                img = Image.open(io.BytesIO(img_r.content)).convert("RGB")
+                            else:
+                                raise RuntimeError("No image data returned")
+                            img.save(output_png, format="PNG")
+                            reservation["saved"] = True
+                            return {"path": str(output_png), "provider": "Muse / Seedream 4.0 API", "account_name": muse_acc, "proxy_used": "Proxy" if muse_px else "Direct IP", "width": img.width, "height": img.height, "tags": tags}
+                except Exception as e:
+                    if muse_px:
+                        mark_proxy_cooldown(muse_px, reason="network_error")
+                    add_log("WARN", "ImageAI", f"Muse/Seedream 4.0 API fallback: {e}")
 
     # 2. Gemini Multimodal Image Generation (with reference image lock!) or Imagen 3
     gemini_key, gem_acc, gem_px = pick_account_for_provider("gemini_api_key", "GEMINI_API_KEY")

@@ -808,9 +808,16 @@ async function loadAccounts() {
   } catch (e) { console.error(e); }
 }
 
-function selectAccGroup(g) {
-  STATE.selectedAccGroup = g;
-  loadAccounts();
+async function selectAccGroup(g) {
+  try {
+    await api("/api/accounts/active-group", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ group: g }),
+    });
+    STATE.selectedAccGroup = g;
+    await loadAccounts();
+  } catch (error) { toast(error.message); }
 }
 
 async function addMuseWebAccount() {
