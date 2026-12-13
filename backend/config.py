@@ -254,6 +254,36 @@ def load_db() -> Dict[str, Any]:
         return db
 
 
+def account_partition(account_id: str) -> str:
+    return sanitize_slug(account_id, 24)
+
+
+def write_account_metadata(db: Dict[str, Any]) -> None:
+    """Keep a portable, credential-free account inventory beside the private DB."""
+    with _db_lock:
+        path = DB_PATH.with_name("accounts.json")
+        accounts = []
+        for account in db.get("accounts", []):
+            item = {key: account.get(key) for key in (
+                "id", "name", "group", "provider", "uid", "status", "enabled",
+                "used_count", "daily_limit", "health", "single_use",
+            )}
+            if str(item["provider"]).casefold() == "muse web":
+                item["partition"] = account_partition(account["id"])
+            accounts.append(item)
+        content = json.dumps({
+            "activePoolId": db.get("active_account_group", "ALL"),
+            "primaryAccountId": db.get("primary_account_id"),
+            "pools": db.get("account_groups", []),
+            "accounts": accounts,
+        }, ensure_ascii=False, indent=2) + "\n"
+        if path.exists() and path.read_text(encoding="utf-8") == content:
+            return
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(content, encoding="utf-8")
+        temporary.replace(path)
+
+
 def save_db(db: Dict[str, Any]) -> None:
     with _db_lock:
         if DB_PATH.exists():
@@ -265,6 +295,7 @@ def save_db(db: Dict[str, Any]) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(db, f, ensure_ascii=False, indent=2)
         tmp.replace(DB_PATH)
+        write_account_metadata(db)
 
 
 def add_log(level: str, module: str, message: str) -> Dict[str, Any]:
@@ -499,7 +530,8 @@ def reserve_muse_api_account(excluded_keys=()):
                 and account["api_key"].strip() not in excluded_keys
                 and account.get("used_count", 0) < account.get("daily_limit", 999)
                 and proxy not in blocked
-                and (group == "ALL" or account.get("group") == group)
+                and (group == "ALL" or account.get("group") == group
+                     or (group == "UNASSIGNED" and not account.get("group")))
                 and (settings.get("auto_switch_on_quota", True) or not primary or account["id"] == primary)
             ):
                 candidates.append((account, proxy))
@@ -556,7 +588,7 @@ def is_muse_account_quota_error(response) -> bool:
 def set_active_account_group(group: str) -> bool:
     with _db_lock:
         db = load_db()
-        if group != "ALL" and group not in db["account_groups"]:
+        if group not in {"ALL", "UNASSIGNED"} and group not in db["account_groups"]:
             return False
         db["active_account_group"] = group
         save_db(db)

@@ -723,9 +723,8 @@ function insertTag(textareaId, tag) {
 /* ---------------- ACCOUNTS (TÀI KHOẢN) ---------------- */
 async function loadAccounts() {
   try {
-    const q = STATE.selectedAccGroup && STATE.selectedAccGroup !== "ALL"
-      ? `?group=${encodeURIComponent(STATE.selectedAccGroup)}` : "";
-    const d = await api(`/api/accounts${q}`);
+    const d = await api("/api/accounts");
+    STATE.selectedAccGroup = d.active_account_group || "ALL";
     STATE.accounts = d.accounts || [];
     STATE.accountGroups = d.groups || ["Kho Chính US", "Kho Dự Phòng"];
     STATE.proxyPool = d.proxy_pool || [];
@@ -738,7 +737,7 @@ async function loadAccounts() {
     document.getElementById("acc-stat-paused").textContent = `Đang nghỉ: ${st.paused || 0}`;
     document.getElementById("acc-stat-noproxy").textContent = `Trực tiếp: ${st.no_proxy || 0}`;
     document.getElementById("acc-stat-err").textContent = `Lỗi: ${st.errors || 0}`;
-    document.getElementById("acc-stat-health").textContent = `Sức khoẻ TB: ${st.avg_health ?? 100}%`;
+    document.getElementById("acc-stat-health").textContent = `Sức khoẻ TB: ${st.avg_health == null ? "Chưa kiểm tra" : st.avg_health + "%"}`;
 
     const sbAcc = document.getElementById("sb-accounts");
     if (sbAcc) sbAcc.textContent = `${st.live || 0}/${st.total || 0} LIVE`;
@@ -748,8 +747,9 @@ async function loadAccounts() {
     const pills = [
       `<span class="muted" style="font-weight:700;">KHO TÀI KHOẢN:</span>`,
       `<div class="pill ${STATE.selectedAccGroup === "ALL" ? "active" : ""}" onclick="selectAccGroup('ALL')">Tất cả (${st.total || 0})</div>`,
+      `<div class="pill ${STATE.selectedAccGroup === "UNASSIGNED" ? "active" : ""}" onclick="selectAccGroup('UNASSIGNED')">Chưa vào kho</div>`,
       ...STATE.accountGroups.map(g =>
-        `<div class="pill ${STATE.selectedAccGroup === g ? "active" : ""}" onclick="selectAccGroup('${esc(g)}')">${esc(g)}</div>`
+        `<div class="pill ${STATE.selectedAccGroup === g ? "active" : ""}" onclick="selectAccGroup(${jsArg(g)})">${esc(g)}</div>`
       ),
     ];
     gbar.innerHTML = pills.join("");
@@ -765,7 +765,7 @@ async function loadAccounts() {
       const hColor = h >= 80 ? "#10b981" : (h >= 40 ? "#f59e0b" : "#ef4444");
       const isMuseWeb = a.provider === "Muse Web";
       const stBadge = isMuseWeb && a.enabled
-        ? `<span class="badge badge-queue">Xem phiên trên Web</span>`
+        ? `<span class="badge badge-queue">${a.profile_initialized ? "Phiên cần xác minh" : "Chưa mở hồ sơ"}</span>`
         : a.status === "LIVE" && a.enabled
         ? `<span class="badge badge-done">LIVE</span>`
         : (a.status === "ERROR" ? `<span class="badge badge-err">LỖI</span>` : `<span class="badge badge-queue">NGHỈ</span>`);
@@ -805,7 +805,7 @@ async function loadAccounts() {
         </td>
       </tr>`;
     }).join("");
-  } catch (e) { console.error(e); }
+  } catch (e) { toast("Không tải được kho tài khoản: " + e.message); }
 }
 
 async function selectAccGroup(g) {
@@ -1066,6 +1066,7 @@ async function openAccountWeb(id) {
     });
     if (r.url === "https://muse.ai/") {
       toast("Đã mở Muse Web. Nếu vừa đổi proxy, hãy đóng cửa sổ hồ sơ này rồi mở lại.");
+      await loadAccounts();
     } else {
       toast(`🌐 Đã mở cửa sổ trình duyệt phân vùng riêng tới ${r.url}`);
     }

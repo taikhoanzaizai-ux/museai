@@ -37,6 +37,8 @@ from .config import (
     reserve_muse_api_account,
     is_muse_account_quota_error,
     set_active_account_group,
+    account_partition,
+    write_account_metadata,
     pick_account_for_provider,
     pick_free_proxy_from_pool,
     render_filename,
@@ -1384,7 +1386,9 @@ def api_set_active_account_group(payload: Dict[str, str]):
 @app.get("/api/accounts")
 def api_list_accounts(group: Optional[str] = None):
     db = load_db()
+    write_account_metadata(db)
     accounts = db.get("accounts", [])
+    group = group or db.get("active_account_group", "ALL")
     groups = db.get("account_groups", ["Kho Chính", "Kho Dự Phòng"])
     filtered = accounts
     if group and group != "ALL":
@@ -1398,7 +1402,8 @@ def api_list_accounts(group: Optional[str] = None):
     paused = sum(1 for a in accounts if not a.get("enabled", True) or a.get("status") == "PAUSED")
     no_proxy = sum(1 for a in accounts if (a.get("proxy") or "Trực tiếp").strip() in ("", "Trực tiếp"))
     errors = sum(1 for a in accounts if a.get("status") == "ERROR")
-    avg_health = round(sum(a.get("health", 100) for a in accounts) / total) if total else 100
+    checked = [a for a in accounts if a.get("status") in {"LIVE", "ERROR"}]
+    avg_health = round(sum(a.get("health", 100) for a in checked) / len(checked)) if checked else None
 
     usage_map = get_proxy_usage_map(db)
     proto = db["settings"].get("proxy_protocol", "auto")
@@ -1408,6 +1413,11 @@ def api_list_accounts(group: Optional[str] = None):
     enriched = []
     for a in filtered:
         item = dict(a)
+        if a.get("provider", "").casefold() == "muse web":
+            partition = account_partition(a["id"])
+            profile = BASE_DIR / "data" / "browser_profiles" / partition
+            item["partition"] = partition
+            item["profile_initialized"] = (profile / "Local State").is_file()
         norm = normalize_proxy(a.get("proxy"), proto)
         bound = usage_map.get(norm, []) if norm else []
         item["proxy_bound_count"] = len(bound)
@@ -1430,6 +1440,7 @@ def api_list_accounts(group: Optional[str] = None):
 
     return {
         "accounts": enriched,
+        "active_account_group": group,
         "groups": groups,
         "primary_account_id": db.get("primary_account_id"),
         "proxy_pool": pool_out,
@@ -1766,7 +1777,7 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
         proxy_args = muse_web_proxy_args(
             acc.get("proxy", ""), db["settings"].get("proxy_protocol", "auto")
         )
-    profile_dir = BASE_DIR / "data" / "browser_profiles" / sanitize_slug(acc["id"], 24)
+    profile_dir = BASE_DIR / "data" / "browser_profiles" / account_partition(acc["id"])
     profile_dir.mkdir(parents=True, exist_ok=True)
 
     browsers = [
