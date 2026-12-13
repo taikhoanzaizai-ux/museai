@@ -92,4 +92,19 @@ if __name__ == "__main__":
     print(f"  MUSE STUDIO PRO dang chay tai: {url}")
     print("  Giu cua so nay mo khi su dung phan mem.")
     print("====================================================")
-    uvicorn.run(app, host=HOST, port=port, log_level="info", use_colors=False)
+    server = uvicorn.Server(uvicorn.Config(
+        app, host=HOST, port=port, log_level="info", use_colors=False
+    ))
+
+    def restart_after_update():
+        server.should_exit = True
+
+    app.state.restart_after_update = restart_after_update
+    server.run()
+    if getattr(app.state, "update_pending", False):
+        env = dict(os.environ, MUSE_PORT=str(port))
+        subprocess.Popen(
+            [sys.executable, str(ROOT / "run_server.py"), "--no-browser"],
+            cwd=ROOT,
+            env=env,
+        )

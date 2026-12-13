@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -58,7 +58,9 @@ from .tts_engine import list_voices_async, synthesize_speech
 FRONTEND_DIR = BASE_DIR / "frontend"
 FRONTEND_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="Muse Studio Pro", version="1.0.0")
+from . import updater
+
+app = FastAPI(title="Muse Studio Pro", version=".".join(map(str, updater.current_version())))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1738,3 +1740,48 @@ def api_delete_account(acc_id: str):
         db["accounts"] = [a for a in db["accounts"] if a["id"] != acc_id]
         save_db(db)
     return {"ok": True}
+
+
+_update_lock = threading.Lock()
+
+
+@app.get("/api/update/status")
+def update_status():
+    return JSONResponse({"version": app.version}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/update")
+def update_app(request: Request):
+    origin = request.headers.get("origin")
+    host = request.headers.get("host", "")
+    if (
+        not host.startswith("127.0.0.1:")
+        or origin != f"http://{host}"
+        or request.headers.get("sec-fetch-site") not in (None, "same-origin")
+    ):
+        raise HTTPException(403, "Chi cap nhat tu cua so Muse Studio Pro.")
+    restart = getattr(app.state, "restart_after_update", None)
+    if restart is None:
+        raise HTTPException(409, "Hay mo Muse Studio Pro bang RUN_MUSE_STUDIO.bat.")
+    if not _update_lock.acquire(blocking=False):
+        raise HTTPException(409, "Dang cap nhat.")
+    try:
+        if getattr(app.state, "update_pending", False):
+            raise HTTPException(409, "Ung dung dang khoi dong lai.")
+        files = updater.stage_update()
+        if files is None:
+            return {"updated": False, "version": app.version}
+        with _job_lock:
+            db = load_db()
+            if any(item.get("status") in {"RUNNING", "QUEUED", "PENDING"}
+                   for key in ("jobs", "projects") for item in db.get(key, [])):
+                raise HTTPException(409, "Hay doi cac tac vu hien tai chay xong.")
+            updater.install(files)
+            app.state.update_pending = True
+        restart()
+        version = ".".join(map(str, updater.read_version(files[updater.VERSION_FILE])))
+        return {"updated": True, "version": version}
+    except (OSError, ValueError, KeyError, SyntaxError, updater.zipfile.BadZipFile) as error:
+        raise HTTPException(502, f"Cap nhat that bai: {error}") from error
+    finally:
+        _update_lock.release()

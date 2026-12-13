@@ -1812,3 +1812,37 @@ window.addEventListener("DOMContentLoaded", () => {
     if (active === "view-tutvip") loadProjects();
   }, 3000);
 });
+
+async function updateFromGitHub() {
+  const button = document.getElementById("github-update-button");
+  const status = document.getElementById("github-update-status");
+  button.disabled = true;
+  status.textContent = "Đang kiểm tra bản mới…";
+  try {
+    const response = await fetch("/api/update", { method: "POST" });
+    const update = await response.json();
+    if (!response.ok) throw new Error(update.detail);
+    if (!update.updated) {
+      status.textContent = `Đang dùng bản mới nhất (${update.version}).`;
+      return;
+    }
+    status.textContent = `Đang khởi động lại Muse Studio Pro ${update.version}…`;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      try {
+        const check = await fetch("/api/update/status", { cache: "no-store" });
+        if (check.ok && (await check.json()).version === update.version) {
+          window.location.reload();
+          return;
+        }
+      } catch {
+        // The local server is restarting.
+      }
+    }
+    throw new Error("Chưa kết nối lại được. Hãy mở RUN_MUSE_STUDIO.bat.");
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}

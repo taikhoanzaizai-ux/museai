@@ -781,6 +781,10 @@
 
         <!-- 9. SETTINGS -->
         <section id="view-settings" class="view-section">
+          <div style="margin-bottom:16px">
+            <button id="github-update-button" class="btn btn-primary" onclick="updateFromGitHub()">Cập nhật qua GitHub</button>
+            <span id="github-update-status" role="status" aria-live="polite"></span>
+          </div>
           <div class="card">
             <div class="tabs-bar" id="settings-tabs">
               <button class="tab-btn active" data-stab="tab-ui">1. Chung & Proxy</button>
