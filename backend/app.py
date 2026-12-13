@@ -1927,20 +1927,25 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
 
     url = "https://muse.ai/" if prov == "muse web" else str(payload.get("url") or default_url).strip()
     webmail = payload.get("webmail")
-    if webmail:
-        if prov != "muse web" or not isinstance(webmail, str):
+    companion = payload.get("companion_webmail")
+    mail_address = webmail or companion
+    if mail_address:
+        if prov != "muse web" or not isinstance(mail_address, str):
             raise HTTPException(422, "Chọn một hồ sơ Muse Web để mở hộp thư.")
+        mail_address = mail_address.strip()
         try:
-            address = urlsplit(webmail.strip())
+            address = urlsplit(mail_address)
             if (
                 address.scheme != "https" or not address.hostname
                 or address.username is not None or address.password is not None
-                or address.query or address.fragment or re.search(r"\s", webmail.strip())
+                or address.query or address.fragment or re.search(r"\s", mail_address)
             ):
                 raise ValueError()
         except ValueError:
             raise HTTPException(422, "Nhập địa chỉ HTTPS của trang đăng nhập hộp thư, không kèm mã hoặc khóa.") from None
-        url = webmail.strip()
+        if webmail:
+            url = mail_address
+    browser_urls = [url, mail_address] if companion and not webmail else [url]
     proxy_args, proxy_auth = [], False
     if prov == "muse web":
         proxy_args, proxy_auth = muse_web_proxy_args(
@@ -1981,7 +1986,7 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
                 f"--profile-directory={profile}",
                 "--no-first-run",
                 *proxy_args,
-                url,
+                *browser_urls,
             ])
             if prov == "muse web" and not webmail:
                 schedule_muse_email_autofill(browser, profile_dir, (acc.get("uid") or acc.get("name") or "").strip())

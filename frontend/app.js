@@ -1125,6 +1125,11 @@ async function openMuseWebmail(id) {
 
 async function openAccountWeb(id, options = {}) {
   try {
+    const account = STATE.accounts.find(item => item.id === id);
+    if (!options.webmail && account?.provider === "Muse Web") {
+      const webmail = localStorage.getItem(`muse-webmail-login:${id}`);
+      if (webmail) options = { ...options, companion_webmail: webmail };
+    }
     const r = await api(`/api/accounts/${id}/open-web`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
