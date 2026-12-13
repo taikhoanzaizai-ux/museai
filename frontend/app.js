@@ -76,6 +76,7 @@ function switchView(view) {
 
   if (view === "dashboard") loadDashboard();
   if (view === "image" || view === "video") loadJobs();
+  if (view === "video") loadVideoAccounts();
   if (view === "tutvip") loadProjects();
   if (view === "characters") loadCharacters();
   if (view === "accounts") loadAccounts();
@@ -257,8 +258,9 @@ async function loadJobs() {
       <td>${statusBadge(j.status)}<div class="muted">${j.elapsed ? j.elapsed + "s" : ""}</div></td>
       <td>${j.thumbnail_path ? `<img class="thumb-mini" src="${fileUrl(j.thumbnail_path)}" onclick="previewMedia('VIDEO',${jsArg(j.output_path)},${jsArg(j.prompt)})" />` : (j.output_path ? `<button class="btn btn-sm" onclick="previewMedia('VIDEO',${jsArg(j.output_path)},${jsArg(j.prompt)})">▶ Phát</button>` : "-")}</td>
       <td><span class="badge badge-tag">${esc(j.aspect)} · ${j.duration || 5}s</span><div class="muted">${esc(j.resolution || "720p")} · ${esc(j.model || "")}</div></td>
-      <td class="muted">${esc(j.provider_used || "")}<div style="font-size:11px;">🛡️ ${esc(j.account_name || "studio_free_01")} · ${esc(j.proxy_used || "Direct IP")}</div></td>
-      <td style="max-width:320px;">${esc(j.prompt)}${j.error ? `<div style="color:#f87171;font-size:11px;">${esc(j.error)}</div>` : ""}</td>
+      <td class="muted">${esc(j.provider_used || "")}<div style="font-size:11px;">🛡️ ${esc(j.account_name || "—")}</div></td>
+      <td>${esc(j.proxy_used || "—")}</td>
+      <td style="max-width:320px;" ondblclick="editVideoPrompt(${jsArg(j.id)},${jsArg(j.prompt)})">${esc(j.prompt)}${j.error ? `<div style="color:#f87171;font-size:11px;">${esc(j.error)}</div>` : ""}</td>
       <td>
         <div class="row-flex">
           ${j.output_path ? `<button class="btn btn-sm btn-primary" onclick="previewMedia('VIDEO',${jsArg(j.output_path)},${jsArg(j.prompt)})">▶</button>` : ""}
@@ -267,7 +269,7 @@ async function loadJobs() {
           <button class="btn btn-sm btn-danger" onclick="deleteJob(${jsArg(j.id)})">✕</button>
         </div>
       </td>
-    </tr>`).join("") : `<tr><td colspan="7" class="muted">Chưa có video nào. Nhập prompt ở trên và bấm Tạo Video Ngay!</td></tr>`;
+    </tr>`).join("") : `<tr><td colspan="8" class="muted">Chưa có video nào. Nhập prompt ở trên và bấm Tạo Video Ngay!</td></tr>`;
   } catch (e) { console.error(e); }
 }
 
@@ -378,6 +380,49 @@ function openGuidedTour() {
   `);
 }
 
+function updateVideoSummary() {
+  const summary = document.getElementById("vid-summary");
+  const select = document.getElementById("vid-account-select");
+  summary.textContent = [
+    document.getElementById("vid-model").value,
+    getPillVal("vid-aspect-pills", "16:9").replace("auto", "Theo prompt"),
+    getPillVal("vid-dur-pills", "5") + "s",
+    getPillVal("vid-res-pills", "720p"),
+    select.selectedOptions[0]?.text || "Tự xoay",
+  ].join(" · ");
+}
+
+async function loadVideoAccounts() {
+  const select = document.getElementById("vid-account-select");
+  try {
+    const { accounts } = await api("/api/accounts");
+    const previous = select.value;
+    select.replaceChildren(new Option("🤖 Tự xoay từ Kho Tài Khoản", "AUTO"));
+    for (const account of accounts) {
+      if (account.video_api_eligible && account.enabled && account.status === "LIVE") {
+        select.add(new Option(account.name, account.id));
+      }
+    }
+    if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    updateVideoSummary();
+  } catch (error) { toast(error.message); }
+}
+
+async function editVideoPrompt(id, oldPrompt) {
+  const prompt = window.prompt("Sửa prompt video", oldPrompt);
+  if (!prompt?.trim()) return;
+  const rerun = window.confirm("Chạy lại ngay? Chọn Cancel để chỉ lưu prompt.");
+  try {
+    await api(`/api/jobs/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, rerun }),
+    });
+    await loadJobs();
+    await loadVideoAccounts();
+  } catch (error) { toast(error.message); }
+}
+
 async function submitVideoJobs() {
   const mode = getPillVal("vid-mode-pills", "single");
   const lines = document.getElementById("vid-prompt").value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
@@ -390,10 +435,11 @@ async function submitVideoJobs() {
         prompts: mode === "single" ? [lines.join("\n")] : lines,
         mode,
         model: document.getElementById("vid-model").value,
+        account_id: document.getElementById("vid-account-select").value,
         copies: Number(document.getElementById("vid-copies").value),
-        custom_output_dir: document.getElementById("vid-output").value.trim() || null,
-        delay_min: document.getElementById("vid-delay").checked ? 2 : 0,
-        delay_max: document.getElementById("vid-delay").checked ? 5 : 0,
+        custom_output_dir: document.getElementById("vid-output-enabled").checked ? document.getElementById("vid-output").value.trim() || null : null,
+        delay_min: document.getElementById("vid-delay").checked ? Number(document.getElementById("vid-delay-min").value) : 0,
+        delay_max: document.getElementById("vid-delay").checked ? Number(document.getElementById("vid-delay-max").value) : 0,
         motion: getPillVal("vid-motion-pills", "auto"),
         aspect: getPillVal("vid-aspect-pills", "16:9"),
         duration: Number(getPillVal("vid-dur-pills", "5")),
@@ -1713,6 +1759,9 @@ window.addEventListener("DOMContentLoaded", () => {
   setupPills("img-grid-pills");
   setupPills("img-color-pills");
   setupPills("img-status-filter", v => { STATE.imgStatusFilter = v; loadJobs(); });
+  document.getElementById("view-video").addEventListener("click", updateVideoSummary);
+  document.getElementById("view-video").addEventListener("change", updateVideoSummary);
+  updateVideoSummary();
   setupPills("vid-mode-pills");
   setupPills("vid-motion-pills");
   setupPills("vid-aspect-pills");

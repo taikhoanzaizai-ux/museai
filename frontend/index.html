@@ -276,7 +276,7 @@
             <div class="table-wrap" id="img-table-wrap">
               <table>
                 <thead>
-                  <tr><th>#</th><th>Trạng thái</th><th>Ảnh</th><th>Thông số</th><th>Nguồn</th><th>Prompt</th><th>Thao tác</th></tr>
+                  <tr><th>#</th><th>Trạng thái</th><th>Ảnh</th><th>Thông số</th><th>Tài khoản tạo</th><th>Proxy</th><th>Prompt (nháy đúp để sửa)</th><th>Thao tác</th></tr>
                 </thead>
                 <tbody id="img-jobs-tbody"></tbody>
               </table>
@@ -326,12 +326,17 @@
             </div>
 
             <div class="row-flex" style="margin-top:14px; gap:12px; flex-wrap:wrap">
-              <label>Nguồn tạo <select id="vid-model"><option value="Muse Seedance 2.0">Seedance 2.0 API / FFmpeg dự phòng</option><option value="FFmpeg Motion">FFmpeg Motion</option></select></label>
-              <label>Số video mỗi cảnh <input id="vid-copies" type="number" min="1" max="20" value="1" style="width:70px"></label>
-              <label>Thư mục đầu ra <input id="vid-output" type="text" placeholder="Dùng thư mục mặc định"></label>
-              <label><input id="vid-delay" type="checkbox"> Chờ ngẫu nhiên 2–5 giây trước tác vụ tiếp theo</label>
+              <label>Model video <select id="vid-model">
+                <option>Muse Seedance 2.0</option><option>Muse Spark</option><option>Muse Fast</option>
+                <option>Muse Cinema Pro</option><option>FFmpeg Motion</option>
+              </select></label>
+              <label>Tài khoản <select id="vid-account-select"><option value="AUTO">🤖 Tự xoay từ Kho Tài Khoản</option></select></label>
+              <label>Số video mỗi cảnh <input id="vid-copies" type="number" min="1" max="4" value="1" style="width:70px"></label>
+              <label>Thư mục đầu ra <input id="vid-output-enabled" type="checkbox"> <input id="vid-output" type="text" placeholder="Dùng thư mục mặc định"></label>
+              <label><input id="vid-delay" type="checkbox"> Chờ ngẫu nhiên</label> <input id="vid-delay-min" type="number" min="0" max="60" value="2" aria-label="Chờ tối thiểu"> – <input id="vid-delay-max" type="number" min="0" max="60" value="5" aria-label="Chờ tối đa"> giây
               <label class="btn">Chọn thư mục ảnh <input type="file" id="vid-folder-upload" accept="image/*" webkitdirectory multiple hidden></label>
             </div>
+            <p id="vid-summary" class="muted" role="status"></p>
             <div style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border); display:grid; grid-template-columns:1fr 1fr 1fr 0.8fr; gap:12px;">
               <div>
                 <label class="field-label">CHUYỂN ĐỘNG CAMERA</label>
@@ -346,6 +351,7 @@
               <div>
                 <label class="field-label">KHUNG HÌNH</label>
                 <div class="pill-group" id="vid-aspect-pills">
+                  <div class="pill" data-val="auto">Theo prompt</div>
                   <div class="pill active" data-val="16:9">16:9</div>
                   <div class="pill" data-val="9:16">9:16</div>
                   <div class="pill" data-val="1:1">1:1</div>
@@ -979,6 +985,6 @@
   </div>
 
   <div class="toast-box" id="toast-box"></div>
-  <script src="/static/app.js?v=1.0.9"></script>
+  <script src="/static/app.js?v=1.0.10"></script>
 </body>
 </html>

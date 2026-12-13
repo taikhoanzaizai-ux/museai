@@ -499,7 +499,7 @@ _muse_inflight: set[str] = set()
 
 
 @contextmanager
-def reserve_muse_api_account(excluded_keys=()):
+def reserve_muse_api_account(excluded_keys=(), forced_account_id=None):
     """Reserve a compatible account until output is successfully saved."""
     with _db_lock:
         db = load_db()
@@ -526,6 +526,7 @@ def reserve_muse_api_account(excluded_keys=()):
             proxy = normalize_proxy(account.get("proxy"), protocol) or common_proxy
             if (
                 account.get("enabled", True) and account.get("status") == "LIVE"
+                and (not forced_account_id or account["id"] == forced_account_id)
                 and account["id"] not in _muse_inflight
                 and account["api_key"].strip() not in excluded_keys
                 and account.get("used_count", 0) < account.get("daily_limit", 999)
@@ -545,7 +546,7 @@ def reserve_muse_api_account(excluded_keys=()):
             _muse_inflight.add(account_id)
             result = {"key": account["api_key"].strip(), "name": account["name"], "proxy": proxy}
         else:
-            key = "" if accounts or excluded_keys or common_proxy in blocked else (
+            key = "" if forced_account_id or accounts or excluded_keys or common_proxy in blocked else (
                 settings.get("muse_api_key") or os.environ.get("MUSE_API_KEY", "")
             ).strip()
             result = {"key": key, "name": "Cài Đặt Chung", "proxy": common_proxy}

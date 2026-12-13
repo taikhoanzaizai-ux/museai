@@ -53,6 +53,7 @@ from .ffmpeg_engine import (
     process_audio_tool,
 )
 from .media_engine import (
+    expand_character_tags,
     call_llm,
     generate_image,
     generate_skill_blueprint,
@@ -115,7 +116,16 @@ class ImageJobRequest(BaseModel):
     delay_max: int = 1
 
 
+VIDEO_API_MODELS = {
+    "Muse Spark": "bytedance/seedance-2.0",
+    "Muse Seedance 2.0": "bytedance/seedance-2.0",
+    "Muse Fast": "bytedance/seedance-1-0-lite",
+    "Muse Cinema Pro": "bytedance/seedance-2.0",
+}
+
+
 class VideoJobRequest(BaseModel):
+    account_id: Optional[str] = None
     prompts: List[str]
     model: str = "Muse Seedance 2.0"
     mode: str = "batch"
@@ -286,6 +296,19 @@ def _run_image_job(job_id: str, req: ImageJobRequest, idx: int) -> None:
         add_log("ERROR", "Tạo Ảnh", f"Lỗi job {job_id}: {e}")
 
 
+_video_account_locks: Dict[str, Any] = {}
+
+
+def _dispatch_video_job(job_id, req, index, paired_image=None):
+    if not req.account_id:
+        _run_video_job(job_id, req, index, paired_image)
+        return
+    with _job_lock:
+        lock = _video_account_locks.setdefault(req.account_id, threading.Lock())
+    with lock:
+        _run_video_job(job_id, req, index, paired_image)
+
+
 def _run_video_job(job_id: str, req: VideoJobRequest, idx: int, paired_img: Optional[str] = None) -> None:
     if _stop_flag.is_set():
         _update_job(job_id, {"status": "CANCELLED", "error": "Đã dừng theo yêu cầu"})
@@ -321,31 +344,39 @@ def _run_video_job(job_id: str, req: VideoJobRequest, idx: int, paired_img: Opti
 
         # 1. If Muse / OpenRouter / BytePlus API Key is configured and T2V mode, try Seedance 2.0 Video API first
         keyframe: Optional[Path] = Path(paired_img) if paired_img and Path(paired_img).exists() else None
-        if req.model == "Muse Seedance 2.0" and not keyframe:
+        expanded_prompt = expand_character_tags(prompt)[0]
+        if req.model in VIDEO_API_MODELS:
             attempted_keys = set()
             while True:
-                with reserve_muse_api_account(attempted_keys) as reservation:
+                with reserve_muse_api_account(attempted_keys, req.account_id) as reservation:
                     muse_key, muse_acc, muse_px = (reservation[k] for k in ("key", "name", "proxy"))
                     if not muse_key:
+                        if req.account_id and not attempted_keys:
+                            raise ValueError("Tài khoản đã chọn không sẵn sàng hoặc proxy đang chờ.")
                         break
                     if muse_key:
                         try:
+                            import base64
                             import httpx
                             base_url = (db["settings"].get("muse_api_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
                             with httpx.Client(proxy=muse_px, timeout=120.0) as client:
+                                payload = {
+                                    "model": VIDEO_API_MODELS[req.model],
+                                    "prompt": f"{expanded_prompt}\nVideo: {req.aspect}, {req.duration:g} seconds, {req.resolution}.",
+                                    "aspect_ratio": req.aspect,
+                                    "duration": int(req.duration),
+                                }
+                                if keyframe:
+                                    mime = "image/jpeg" if keyframe.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
+                                    payload["image"] = f"data:{mime};base64,{base64.b64encode(keyframe.read_bytes()).decode('ascii')}"
                                 vr = client.post(
                                     f"{base_url}/videos",
-                                    headers={"Authorization": f"Bearer {muse_key}", "Content-Type": "application/json"},
-                                    json={
-                                        "model": "bytedance/seedance-2.0",
-                                        "prompt": f"{prompt}\nVideo: {req.aspect}, {req.duration:g} seconds, {req.resolution}.",
-                                        "aspect_ratio": req.aspect,
-                                        "duration": int(req.duration),
-                                    },
+                                    headers={"Authorization": f"Bearer {muse_key}"},
+                                    json=payload,
                                 )
                                 if vr.status_code in (403, 429) and muse_px:
                                     mark_proxy_cooldown(muse_px, reason=f"HTTP {vr.status_code}")
-                                if db["settings"].get("auto_switch_on_quota", True) and is_muse_account_quota_error(vr):
+                                if db["settings"].get("auto_switch_on_quota", True) and not req.account_id and is_muse_account_quota_error(vr):
                                     attempted_keys.add(muse_key)
                                     continue
                                 if vr.status_code == 200:
@@ -373,8 +404,13 @@ def _run_video_job(job_id: str, req: VideoJobRequest, idx: int, paired_img: Opti
                                             add_log("INFO", "Tạo Video", f"Hoàn tất Seedance 2.0 ({muse_acc}): {out_mp4.name} ({elapsed}s)")
                                             return
                         except Exception as ve:
+                            if muse_px and isinstance(ve, httpx.TransportError):
+                                mark_proxy_cooldown(muse_px, reason="video_network_error")
                             add_log("WARN", "Tạo Video", f"Seedance 2.0 API fallback sang FFmpeg Motion: {type(ve).__name__}")
                 break
+
+        if req.account_id:
+            raise ValueError("Tài khoản đã chọn chưa trả về video. Kiểm tra model, proxy và hạn mức.")
 
         # 2. Use paired image (I2V) or generate keyframe image first (T2V)
         provider_used = "I2V FFmpeg Motion"
@@ -760,6 +796,20 @@ def api_create_image_jobs(req: ImageJobRequest):
 
 @app.post("/api/jobs/video")
 def api_create_video_jobs(req: VideoJobRequest):
+    if req.account_id == "AUTO":
+        req.account_id = None
+    if req.account_id and req.model not in VIDEO_API_MODELS:
+        raise HTTPException(422, "Chọn Tự xoay khi dùng FFmpeg Motion.")
+    if req.account_id:
+        account = next((a for a in load_db()["accounts"] if a["id"] == req.account_id), None)
+        if not account or not account.get("api_key") or not account.get("enabled", True) or account.get("status") != "LIVE" or "muse" not in account.get("provider", "").lower() or account.get("provider", "").lower() == "muse web":
+            raise HTTPException(422, "Tài khoản được chọn cần là Muse API đang LIVE.")
+    if req.aspect == "auto":
+        req.aspect = "16:9"
+        for ratio in ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9"):
+            if re.search(r"(?<!\d)" + ratio + r"(?!\d)", " ".join(req.prompts)):
+                req.aspect = ratio
+                break
     prompts = [p.strip() for p in req.prompts if p and p.strip()]
     if not prompts:
         raise HTTPException(status_code=400, detail="Vui lòng nhập ít nhất 1 prompt video.")
@@ -806,8 +856,39 @@ def api_create_video_jobs(req: VideoJobRequest):
 
     for idx, job in enumerate(created):
         p_img = job["paired_image"]
-        _executor.submit(_run_video_job, job["id"], req, idx, p_img)
+        _executor.submit(_dispatch_video_job, job["id"], req, idx, p_img)
     return {"ok": True, "created": len(created), "jobs": created}
+
+
+class VideoPromptUpdate(BaseModel):
+    prompt: str
+    rerun: bool = False
+
+
+@app.patch("/api/jobs/{job_id}")
+def update_video_prompt(job_id: str, req: VideoPromptUpdate):
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise HTTPException(422, "Prompt không được để trống.")
+    with _job_lock:
+        db = load_db()
+        job = next((j for j in db["jobs"] if j["id"] == job_id and j["type"] == "VIDEO"), None)
+        if job is None:
+            raise HTTPException(404, "Không tìm thấy tác vụ video.")
+        if job["status"] in {"QUEUED", "RUNNING"}:
+            raise HTTPException(409, "Đợi tác vụ chạy xong để sửa prompt.")
+        options = job.get("video_options") or {
+            key: job[key] for key in ("model", "aspect", "duration", "resolution") if key in job
+        }
+        if req.rerun:
+            video_request = VideoJobRequest(prompts=[prompt], **options)
+            job.update(status="QUEUED", error="", elapsed=0, output_path="", thumbnail_path="", filename="", account_name="", proxy_used="")
+        job["prompt"] = prompt
+        save_db(db)
+    if req.rerun:
+        _stop_flag.clear()
+        _executor.submit(_dispatch_video_job, job_id, video_request, 0, job.get("paired_image"))
+    return {"ok": True}
 
 
 @app.post("/api/jobs/stop")
@@ -841,7 +922,7 @@ def api_retry_error_jobs(job_type: str = "IMAGE"):
                 "resolution": j.get("resolution", "720p"),
             }
             req = VideoJobRequest(prompts=[j["prompt"]], **options)
-            _executor.submit(_run_video_job, j["id"], req, idx, j.get("paired_image"))
+            _executor.submit(_dispatch_video_job, j["id"], req, idx, j.get("paired_image"))
     return {"ok": True, "retried": retried}
 
 
@@ -1413,6 +1494,8 @@ def api_list_accounts(group: Optional[str] = None):
     enriched = []
     for a in filtered:
         item = dict(a)
+        provider_name = a.get("provider", "").casefold()
+        item["video_api_eligible"] = bool(a.get("api_key")) and "muse" in provider_name and provider_name != "muse web"
         if a.get("provider", "").casefold() == "muse web":
             partition = account_partition(a["id"])
             profile = BASE_DIR / "data" / "browser_profiles" / partition
