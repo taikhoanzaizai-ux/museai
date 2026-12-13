@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Muse Studio Pro — Xưởng Tạo Ảnh & Video AI 22 Skill</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body data-theme="ocean-slate" data-accent="apple-blue">
+  <div class="app-shell">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <div class="mac-dots">
+        <span class="dot-r"></span><span class="dot-y"></span><span class="dot-g"></span>
+      </div>
+      <div class="brand-box">
+        <div class="brand-logo">MS</div>
+        <div>
+          <div class="brand-title">MUSE STUDIO PRO</div>
+          <div class="brand-sub">AI Creative Studio · 22 Skill</div>
+        </div>
+      </div>
+
+      <div class="nav-group-label">Sáng Tạo</div>
+      <div class="nav-item active" data-view="dashboard" title="Tổng quan hệ thống, thống kê 7 ngày và truy cập nhanh">📊 Tổng Quan</div>
+      <div class="nav-item" data-view="image" title="Tạo ảnh AI đơn, hàng loạt (SLL Prompt), hỗ trợ @tag đồng nhất">🖼️ Tạo Ảnh</div>
+      <div class="nav-item" data-view="video" title="Tạo video 5s-30s (T2V / I2V / SLL Folder ghép ảnh-cảnh)">🎬 Tạo Video</div>
+      <div class="nav-item" data-view="tutvip" title="Xưởng 1-Chạm 22 Skill PRO: tự động chạy đủ 7 bước ra MP4 -14 LUFS + Thumbnail + SEO">
+        ⚡ TUT VIP · 22 Skill <span class="nav-badge">PRO</span>
+      </div>
+      <div class="nav-item" data-view="characters" title="Khoá khuôn mặt, trang phục, bối cảnh bằng Gói @tag đồng nhất">👤 Gói Nhân Vật (@tag)</div>
+
+      <div class="nav-group-label">Quản Lý</div>
+      <div class="nav-item" data-view="accounts" title="Quản lý Kho Tài Khoản AI / API Key, phân nhóm kho, kiểm tra LIVE & tự động xoay tài khoản">🛡️ Tài Khoản</div>
+      <div class="nav-item" data-view="library" title="Xem trước, lọc và mở toàn bộ ảnh/video đã tạo">🗂️ Kho Media</div>
+
+      <div class="nav-group-label">Tiện Ích</div>
+      <div class="nav-item" data-view="audio" title="Ghép nhiều clip MP4, chuẩn hoá -14 LUFS, tách nhạc MP3/WAV, trộn BGM Auto-Ducking">✂️ Âm Thanh & Ghép Clip</div>
+
+      <div class="nav-group-label">Hệ Thống</div>
+      <div class="nav-item" data-view="logs" title="Xem nhật ký chạy FFmpeg, TTS và AI theo thời gian thực">📜 Nhật Ký</div>
+      <div class="nav-item" data-view="settings" title="6 chủ đề Mac, API Key, 12 biến tên tệp, MCP & Trợ lý thú cưng">⚙️ Cài Đặt</div>
+
+      <div class="sidebar-footer">
+        <div class="status-pill-box">
+          <div class="status-row"><span class="muted">Kho Tài Khoản</span><span id="sb-accounts" class="badge badge-done">1 LIVE</span></div>
+          <div class="status-row"><span class="muted">FFmpeg Engine</span><span id="sb-ffmpeg" class="badge badge-done">Sẵn sàng</span></div>
+          <div class="status-row"><span class="muted">TTS Voices</span><span id="sb-voices" class="badge badge-tag">300+ Giọng</span></div>
+          <div class="status-row"><span class="muted">Đang chạy</span><span id="sb-running" class="badge badge-queue">0 job</span></div>
+        </div>
+        <div class="sidebar-actions">
+          <button class="btn btn-sm" id="btn-detect-hw" title="Tự đo CPU/RAM/GPU và tự đặt số luồng mượt nhất">⚙ Đo Máy</button>
+          <button class="btn btn-sm" id="btn-open-output" title="Mở thư mục chứa toàn bộ ảnh/video thành phẩm trong Windows Explorer">📂 Output</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title">Tổng Quan</h1>
+          <p id="page-subtitle">Bàn điều khiển trung tâm & thống kê hiệu suất 7 ngày trực tiếp</p>
+        </div>
+        <div class="topbar-right">
+          <button class="chip-btn" id="btn-cycle-theme" title="Chuyển nhanh qua 6 chủ đề nền chuẩn Mac (Sáng / Tối)">🎨 Giao Diện</button>
+          <button class="chip-btn" id="btn-dock-right" title="Đảo cột menu sang bên phải / bên trái">⇄ Đảo cột</button>
+          <button class="chip-btn" id="btn-compact" title="Thu gọn giao diện tối ưu cho màn hình Laptop 14 inch">💻 Laptop 14"</button>
+          <span class="chip-btn" id="top-status-pill" style="cursor:default;">🟢 Sẵn sàng · 0 job</span>
+          <button class="chip-btn" onclick="switchView('accounts')" id="top-acc-pill" title="Mở Kho Tài Khoản">🛡️ 1 tài khoản</button>
+        </div>
+      </header>
+
+      <main class="content-scroll">
+        <!-- 1. DASHBOARD -->
+        <section id="view-dashboard" class="view-section active">
+          <div class="card" style="background:linear-gradient(135deg, var(--accent-soft), var(--bg-card)); border-color:var(--accent-glow); padding:13px 16px;">
+            <div class="row-flex" style="justify-content:space-between;">
+              <div>
+                <strong style="font-size:13.5px;">💡 Dành Cho Người Mới Bắt Đầu — Cẩm Nang Sử Dụng Muse Studio Pro Từ Con Số 0</strong>
+                <div class="muted">Rê trỏ chuột vào bất kỳ nút nào trên màn hình để đọc chú giải Tiếng Việt, hoặc bấm Tour 6 Bước bên phải!</div>
+              </div>
+              <div class="row-flex">
+                <button class="btn btn-sm btn-primary" onclick="openGuidedTour()">🧭 Tour 6 Bước Trực Tiếp</button>
+                <button class="btn btn-sm" onclick="switchView('tutvip')">⚡ Chạy 22 Skill Ngay</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-4">
+            <div class="kpi-card">
+              <div class="kpi-label">Tổng Job Hệ Thống</div>
+              <div class="kpi-val" id="kpi-total">0</div>
+              <div class="kpi-sub">Bao gồm Ảnh, Video & Dự án 22 Skill</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Ảnh Hoàn Thành</div>
+              <div class="kpi-val" id="kpi-images">0</div>
+              <div class="kpi-sub">Hỗ trợ 2K/HD · Khoá @tag</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Video Hoàn Thành</div>
+              <div class="kpi-val" id="kpi-videos">0</div>
+              <div class="kpi-sub">MP4 Full HD · Chuẩn -14 LUFS</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Tỉ Lệ Thành Công</div>
+              <div class="kpi-val" id="kpi-rate">100%</div>
+              <div class="kpi-sub" id="kpi-hw-sub">Đang tải thông số phần cứng...</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">📈 Hiệu Suất Tạo Media 7 Ngày Gần Nhất</div>
+                <span class="badge badge-tag">Live Telemetry</span>
+              </div>
+              <div class="chart-bars" id="chart-7d"></div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">⚡ Truy Cập Nhanh & Sức Khoẻ Hệ Thống</div>
+                <span class="badge badge-done" id="dash-engine-badge">Engine Sẵn Sàng</span>
+              </div>
+              <div class="grid-2" style="gap:10px; margin-bottom:12px;">
+                <button class="btn" style="justify-content:flex-start; padding:12px;" onclick="switchView('image')">🖼️ Tạo Ảnh AI<br><span class="muted">Đơn, SLL, @tag</span></button>
+                <button class="btn" style="justify-content:flex-start; padding:12px;" onclick="switchView('video')">🎬 Tạo Video<br><span class="muted">T2V, I2V, SLL Folder</span></button>
+                <button class="btn" style="justify-content:flex-start; padding:12px;" onclick="switchView('characters')">👤 Gói Nhân Vật<br><span class="muted" id="dash-char-sub">Khoá @tag đồng nhất</span></button>
+                <button class="btn" style="justify-content:flex-start; padding:12px;" onclick="switchView('accounts')">🛡️ Kho Tài Khoản<br><span class="muted" id="dash-acc-sub">1/1 LIVE sẵn sàng</span></button>
+              </div>
+              <div class="muted" id="dash-hw-info">CPU / RAM / FFmpeg đang được kiểm tra...</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">🕒 Hoạt Động Tạo Media Gần Đây</div>
+              <button class="btn btn-sm" onclick="loadDashboard()">↻ Làm mới</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Loại</th><th>Trạng thái</th><th>Tỉ lệ</th><th>Engine</th><th>Prompt</th><th>Thời gian</th><th>Xem</th></tr>
+                </thead>
+                <tbody id="dash-recent-tbody">
+                  <tr><td colspan="7" class="muted">Chưa có tác vụ nào. Hãy thử Tạo Ảnh, Tạo Video hoặc chạy Xưởng 22 Skill!</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. IMAGE STUDIO -->
+        <section id="view-image" class="view-section">
+          <div class="card">
+            <div class="grid-split">
+              <div>
+                <div class="row-flex" style="justify-content:space-between; margin-bottom:8px;">
+                  <div class="pill-group" id="img-mode-pills">
+                    <div class="pill active" data-val="single">Tạo đơn</div>
+                    <div class="pill" data-val="sll">SLL Prompt</div>
+                    <div class="pill" data-val="folder">SLL Folder</div>
+                  </div>
+                  <div class="row-flex">
+                    <label class="btn btn-sm" title="Nạp danh sách prompt từ file .txt">📄 Nạp TXT <input type="file" id="img-txt-file" accept=".txt" hidden /></label>
+                    <button class="btn btn-sm" onclick="runPromptTool('img-prompt','translate')" title="Dịch prompt từ Tiếng Việt sang Tiếng Anh">🌐 Dịch VI→EN</button>
+                    <button class="btn btn-sm btn-primary" onclick="runPromptTool('img-prompt','optimize')" title="Tối ưu prompt điện ảnh 8K">✨ Tối ưu AI</button>
+                  </div>
+                </div>
+                <textarea id="img-prompt" placeholder="Ví dụ: @linh_aodai bước đi dưới phố cổ Hội An lúc hoàng hôn, ánh sáng điện ảnh 8K... (Nhập nhiều dòng để chạy hàng loạt SLL)"></textarea>
+                <div class="row-flex" style="margin-top:10px; justify-content:space-between;">
+                  <div class="muted" id="img-char-count">0 ký tự · Hỗ trợ chèn @tag nhân vật</div>
+                  <div class="row-flex">
+                    <button class="btn btn-sm" onclick="document.getElementById('img-prompt').value=''">Xoá</button>
+                    <button class="btn btn-sm btn-danger" onclick="stopAllJobs()">⏹ Dừng</button>
+                    <button class="btn btn-primary" id="btn-run-image" onclick="submitImageJobs()">🖼️ Tạo Ảnh Ngay</button>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <div class="row-flex" style="justify-content:space-between; margin-bottom:8px;">
+                  <span class="field-label" style="margin:0;">ẢNH THAM CHIẾU & KHO @TAG</span>
+                  <button class="btn btn-sm" onclick="openTagPicker('img-prompt')">📦 Kho @tag</button>
+                </div>
+                <label class="btn" style="width:100%; border-style:dashed; padding:14px; margin-bottom:8px;" title="Tải lên ảnh tham chiếu để ghép vào thẻ/khung hình">
+                  + Thêm ảnh tham chiếu (PNG/JPG)
+                  <input type="file" id="img-ref-upload" accept="image/*" multiple hidden />
+                </label>
+                <div id="img-ref-list" class="row-flex muted" style="margin-bottom:8px;">Chưa chọn ảnh tham chiếu.</div>
+                <div class="row-flex" style="margin-bottom:6px;">
+                  <span class="muted" style="font-size:11px;">TUT LƯỚI:</span>
+                  <div class="pill-group" id="img-grid-pills">
+                    <div class="pill active" data-val="1">1 khung</div>
+                    <div class="pill" data-val="2">2 khung</div>
+                    <div class="pill" data-val="4">4 khung</div>
+                  </div>
+                </div>
+                <div class="row-flex">
+                  <span class="muted" style="font-size:11px;">MÀU QUỐC GIA:</span>
+                  <div class="pill-group" id="img-color-pills">
+                    <div class="pill active" data-val="">Gốc</div>
+                    <div class="pill" data-val="US">US</div>
+                    <div class="pill" data-val="VN">VN</div>
+                    <div class="pill" data-val="JP">JP</div>
+                    <div class="pill" data-val="KR">KR</div>
+                    <div class="pill" data-val="TQ">TQ</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border); display:grid; grid-template-columns:1.2fr 1.2fr 0.8fr; gap:12px;">
+              <div>
+                <label class="field-label">MODEL / NGUỒN TẠO ẢNH</label>
+                <div class="pill-group" id="img-provider-pills">
+                  <div class="pill active" data-val="auto">Auto (AI + Fallback)</div>
+                  <div class="pill" data-val="muse">Muse / Seedream 4.0</div>
+                  <div class="pill" data-val="pollinations">Pollinations AI (Free)</div>
+                  <div class="pill" data-val="motion-card">Thẻ Kính Nổi 2D (Offline)</div>
+                  <div class="pill" data-val="gemini">Gemini Imagen</div>
+                  <div class="pill" data-val="openai">OpenAI DALL-E</div>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">KHUNG HÌNH (TỈ LỆ)</label>
+                <div class="pill-group" id="img-aspect-pills">
+                  <div class="pill active" data-val="16:9">16:9</div>
+                  <div class="pill" data-val="9:16">9:16</div>
+                  <div class="pill" data-val="1:1">1:1</div>
+                  <div class="pill" data-val="4:3">4:3</div>
+                  <div class="pill" data-val="3:4">3:4</div>
+                  <div class="pill" data-val="21:9">21:9</div>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">CHẤT LƯỢNG</label>
+                <div class="pill-group" id="img-quality-pills">
+                  <div class="pill active" data-val="2K">2K Chuẩn HD</div>
+                  <div class="pill" data-val="720p">720p Nhanh</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="row-flex">
+                <div class="pill-group" id="img-status-filter">
+                  <div class="pill active" data-val="ALL" id="img-cnt-all">Tổng: 0</div>
+                  <div class="pill" data-val="RUNNING" id="img-cnt-run">Đang chạy (0)</div>
+                  <div class="pill" data-val="DONE" id="img-cnt-done">Xong (0)</div>
+                  <div class="pill" data-val="ERROR" id="img-cnt-err">Lỗi (0)</div>
+                </div>
+                <input type="text" id="img-search" placeholder="🔍 Tìm Prompt / Model..." style="width:190px; padding:5px 9px;" oninput="loadJobs()" />
+              </div>
+              <div class="row-flex">
+                <button class="btn btn-sm" id="btn-img-viewmode" onclick="toggleJobView('IMAGE')" title="Chuyển giữa chế độ Bảng và Lưới">⊞ Lưới</button>
+                <button class="btn btn-sm" onclick="retryErrorJobs('IMAGE')" title="Chạy lại tất cả dòng bị lỗi">↻ Chạy lại lỗi</button>
+                <button class="btn btn-sm" onclick="clearErrorJobs('IMAGE')">Xoá dòng lỗi</button>
+                <button class="btn btn-sm" onclick="openExplorer(STATE.outputDir + '\\\\images')">📂 Mở thư mục</button>
+                <button class="btn btn-sm btn-danger" onclick="clearJobs('IMAGE')">🗑 Xoá bảng</button>
+              </div>
+            </div>
+            <div class="row-flex" style="margin-bottom:10px; justify-content:space-between;">
+              <div class="row-flex">
+                <label class="row-flex" style="cursor:pointer;"><input type="checkbox" id="img-use-custom-dir" /> <span class="muted">Lưu thư mục riêng:</span></label>
+                <input type="text" id="img-custom-dir" placeholder="Đường dẫn thư mục tuỳ chọn..." style="width:240px; padding:4px 8px;" />
+              </div>
+              <label class="row-flex" style="cursor:pointer;">
+                <input type="checkbox" id="img-use-delay" /> <span class="muted">Chờ ngẫu nhiên</span>
+                <input type="number" id="img-delay-min" value="1" min="0" max="30" style="width:52px; padding:3px 6px;" />–
+                <input type="number" id="img-delay-max" value="3" min="0" max="60" style="width:52px; padding:3px 6px;" /> <span class="muted">giây</span>
+              </label>
+            </div>
+            <div class="table-wrap" id="img-table-wrap">
+              <table>
+                <thead>
+                  <tr><th>#</th><th>Trạng thái</th><th>Ảnh</th><th>Thông số</th><th>Nguồn</th><th>Prompt</th><th>Thao tác</th></tr>
+                </thead>
+                <tbody id="img-jobs-tbody"></tbody>
+              </table>
+            </div>
+            <div class="media-grid" id="img-grid-wrap" style="display:none;"></div>
+          </div>
+        </section>
+
+        <!-- 3. VIDEO STUDIO -->
+        <section id="view-video" class="view-section">
+          <div class="card">
+            <div class="grid-split">
+              <div>
+                <div class="row-flex" style="justify-content:space-between; margin-bottom:8px;">
+                  <div class="pill-group" id="vid-mode-pills">
+                    <div class="pill active" data-val="single">Tạo đơn</div>
+                    <div class="pill" data-val="sll">SLL Prompt</div>
+                    <div class="pill" data-val="folder">SLL Folder</div>
+                  </div>
+                  <div class="row-flex">
+                    <label class="btn btn-sm" title="Nạp kịch bản nhiều dòng .txt">📄 Nạp TXT <input type="file" id="vid-txt-file" accept=".txt" hidden /></label>
+                    <button class="btn btn-sm" onclick="runPromptTool('vid-prompt','translate')">🌐 Dịch VI→EN</button>
+                    <button class="btn btn-sm btn-primary" onclick="runPromptTool('vid-prompt','optimize')">✨ Tối ưu AI</button>
+                  </div>
+                </div>
+                <textarea id="vid-prompt" placeholder="Ví dụ: @kai_warrior đứng trên nóc tòa nhà thành phố tương lai ánh đèn neon 8K, máy quay lướt chậm... (Mỗi dòng tạo 1 clip MP4)"></textarea>
+                <div class="row-flex" style="margin-top:10px; justify-content:space-between;">
+                  <div class="muted">Nếu nạp nhiều ảnh ở cột phải, Tool tự ghép cặp Ảnh 1 ← Cảnh 1!</div>
+                  <div class="row-flex">
+                    <button class="btn btn-sm" onclick="document.getElementById('vid-prompt').value=''">Xoá</button>
+                    <button class="btn btn-sm btn-danger" onclick="stopAllJobs()">⏹ Dừng</button>
+                    <button class="btn btn-primary" onclick="submitVideoJobs()">🎬 Tạo Video Ngay</button>
+                  </div>
+                </div>
+              </div>
+              <div>
+                <div class="row-flex" style="justify-content:space-between; margin-bottom:8px;">
+                  <span class="field-label" style="margin:0;">ẢNH ĐẦU VÀO (I2V / SLL FOLDER)</span>
+                  <button class="btn btn-sm" onclick="openTagPicker('vid-prompt')">📦 Kho @tag</button>
+                </div>
+                <label class="btn" style="width:100%; border-style:dashed; padding:18px; margin-bottom:10px;">
+                  + Chọn 1 hoặc nhiều ảnh (I2V / Ghép cặp Cảnh)
+                  <input type="file" id="vid-pair-upload" accept="image/*" multiple hidden />
+                </label>
+                <div id="vid-pair-list" class="row-flex muted">Chế độ T2V (tự tạo hình rồi dựng chuyển động).</div>
+              </div>
+            </div>
+
+            <div style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border); display:grid; grid-template-columns:1fr 1fr 1fr 0.8fr; gap:12px;">
+              <div>
+                <label class="field-label">CHUYỂN ĐỘNG CAMERA</label>
+                <div class="pill-group" id="vid-motion-pills">
+                  <div class="pill active" data-val="auto">Tự xoay vòng</div>
+                  <div class="pill" data-val="zoom_in">Zoom In</div>
+                  <div class="pill" data-val="zoom_out">Zoom Out</div>
+                  <div class="pill" data-val="pan_right">Lướt Phải</div>
+                  <div class="pill" data-val="pan_left">Lướt Trái</div>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">KHUNG HÌNH</label>
+                <div class="pill-group" id="vid-aspect-pills">
+                  <div class="pill active" data-val="16:9">16:9</div>
+                  <div class="pill" data-val="9:16">9:16</div>
+                  <div class="pill" data-val="1:1">1:1</div>
+                  <div class="pill" data-val="4:3">4:3</div>
+                  <div class="pill" data-val="21:9">21:9</div>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">SỐ GIÂY</label>
+                <div class="pill-group" id="vid-dur-pills">
+                  <div class="pill active" data-val="5">5s</div>
+                  <div class="pill" data-val="10">10s</div>
+                  <div class="pill" data-val="15">15s</div>
+                  <div class="pill" data-val="20">20s</div>
+                  <div class="pill" data-val="30">30s</div>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">ĐỘ NÉT</label>
+                <div class="pill-group" id="vid-res-pills">
+                  <div class="pill active" data-val="720p">720p HD</div>
+                  <div class="pill" data-val="1080p">1080p FHD</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="row-flex">
+                <div class="pill-group" id="vid-status-filter">
+                  <div class="pill active" data-val="ALL" id="vid-cnt-all">Tổng: 0</div>
+                  <div class="pill" data-val="RUNNING" id="vid-cnt-run">Đang chạy (0)</div>
+                  <div class="pill" data-val="DONE" id="vid-cnt-done">Xong (0)</div>
+                  <div class="pill" data-val="ERROR" id="vid-cnt-err">Lỗi (0)</div>
+                </div>
+                <input type="text" id="vid-search" placeholder="🔍 Tìm Prompt / Model..." style="width:190px; padding:5px 9px;" oninput="loadJobs()" />
+              </div>
+              <div class="row-flex">
+                <button class="btn btn-sm" id="btn-vid-viewmode" onclick="toggleJobView('VIDEO')">⊞ Lưới</button>
+                <button class="btn btn-sm btn-success" onclick="sendDoneVideosToMerger()">✂️ Đưa sang Ghép Phim</button>
+                <button class="btn btn-sm" onclick="retryErrorJobs('VIDEO')">↻ Chạy lại lỗi</button>
+                <button class="btn btn-sm" onclick="openExplorer(STATE.outputDir + '\\\\videos')">📂 Mở thư mục</button>
+                <button class="btn btn-sm btn-danger" onclick="clearJobs('VIDEO')">🗑 Xoá bảng</button>
+              </div>
+            </div>
+            <div class="table-wrap" id="vid-table-wrap">
+              <table>
+                <thead>
+                  <tr><th>#</th><th>Trạng thái</th><th>Video</th><th>Thông số</th><th>Nguồn</th><th>Prompt</th><th>Thao tác</th></tr>
+                </thead>
+                <tbody id="vid-jobs-tbody"></tbody>
+              </table>
+            </div>
+            <div class="media-grid" id="vid-grid-wrap" style="display:none;"></div>
+          </div>
+        </section>
+
+        <!-- 4. TUT VIP 22 SKILL + TURBO -->
+        <section id="view-tutvip" class="view-section">
+          <div class="tabs-bar" id="tut-mode-tabs">
+            <button class="tab-btn active" onclick="switchTutMode('skills', this)">⚡ Xưởng 22 Skill PRO (7 Bước A→Z)</button>
+            <button class="tab-btn" onclick="switchTutMode('turbo', this)">🚀 TUT VIP TURBO (Chạy Hàng Loạt 10–200 Cảnh)</button>
+          </div>
+
+          <div id="tut-pane-turbo" style="display:none;">
+            <div class="card">
+              <div class="card-header">
+                <div class="row-flex">
+                  <span class="badge" style="background:linear-gradient(135deg,#f59e0b,#ef4444);color:#fff;">TUT VIP TURBO</span>
+                  <strong>Xưởng Chạy Hàng Loạt Video Đa Luồng Siêu Tốc (Shorts 9:16 & YouTube 16:9)</strong>
+                </div>
+                <div class="row-flex">
+                  <label class="btn btn-sm">📄 Nạp TXT <input type="file" id="turbo-txt-file" accept=".txt" hidden /></label>
+                  <button class="btn btn-sm" onclick="runPromptTool('turbo-prompts','translate')">🌐 Dịch tất cả VI→EN</button>
+                </div>
+              </div>
+              <textarea id="turbo-prompts" style="min-height:130px;" placeholder="Dán 10 – 200 dòng kịch bản Video vào đây (mỗi dòng 1 cảnh, hỗ trợ gọi @tag nhân vật)..."></textarea>
+              <div class="row-flex" style="margin-top:12px; justify-content:space-between;">
+                <div class="row-flex">
+                  <span class="muted">KHUNG HÌNH:</span>
+                  <div class="pill-group" id="turbo-aspect-pills">
+                    <div class="pill" data-val="16:9">16:9</div>
+                    <div class="pill active" data-val="9:16">9:16 (Shorts)</div>
+                    <div class="pill" data-val="1:1">1:1</div>
+                    <div class="pill" data-val="21:9">21:9</div>
+                  </div>
+                  <span class="muted" style="margin-left:8px;">SỐ GIÂY:</span>
+                  <div class="pill-group" id="turbo-dur-pills">
+                    <div class="pill active" data-val="5">5s</div>
+                    <div class="pill" data-val="10">10s</div>
+                    <div class="pill" data-val="15">15s</div>
+                    <div class="pill" data-val="20">20s</div>
+                  </div>
+                </div>
+                <div class="row-flex">
+                  <span class="muted" id="turbo-line-count">0 dòng → 0 video</span>
+                  <button class="btn btn-sm btn-danger" onclick="stopAllJobs()">⏹ Dừng tất cả</button>
+                  <button class="btn btn-vip" onclick="submitTurboBatch()">🚀 Chạy Hàng Loạt TUT VIP</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="tut-pane-skills">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">⚡ Xưởng PRO 22 Skill — 1 Chạm Ra Video Hoàn Chỉnh (7 Bước A→Z)</div>
+              <span class="badge badge-done">0 API Key vẫn chạy 100%</span>
+            </div>
+
+            <div class="row-flex" style="margin-bottom:10px;">
+              <input type="text" id="skill-search" placeholder="🔍 Tìm trong 22 Skill (Tài chính, Lịch sử, Tâm lý, AI, Shorts 9:16...)" style="max-width:360px;" oninput="renderSkillsGrid()" />
+              <span class="muted" id="selected-skill-banner">Đang chọn: SK01 - Tài Chính & Tư Duy Làm Giàu</span>
+            </div>
+            <div class="skills-grid" id="skills-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="grid-2">
+              <div>
+                <label class="field-label">CHỦ ĐỀ VIDEO (HOẶC BẤM GỢI Ý NGẪU NHIÊN TỪ SKILL)</label>
+                <div class="row-flex" style="flex-wrap:nowrap; margin-bottom:10px;">
+                  <input type="text" id="tut-topic" placeholder="Nhập chủ đề bất kỳ hoặc bấm Gợi ý đề tài..." />
+                  <button class="btn btn-sm" style="white-space:nowrap;" onclick="suggestSkillTopic()">🎲 Gợi ý đề tài</button>
+                </div>
+
+                <div class="grid-3" style="gap:10px; margin-bottom:10px;">
+                  <div>
+                    <label class="field-label">SỐ CẢNH (SCENES)</label>
+                    <input type="number" id="tut-scenes" value="4" min="3" max="12" />
+                  </div>
+                  <div>
+                    <label class="field-label">KHUNG HÌNH</label>
+                    <select id="tut-aspect">
+                      <option value="16:9">16:9 (YouTube Ngang)</option>
+                      <option value="9:16">9:16 (Shorts / TikTok)</option>
+                      <option value="1:1">1:1 (Vuông)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field-label">NGUỒN HÌNH ẢNH</label>
+                    <select id="tut-provider">
+                      <option value="auto">Auto (AI + Thẻ Kính Nổi)</option>
+                      <option value="motion-card">Thẻ Kính Nổi 2D (Siêu Nhanh)</option>
+                      <option value="pollinations">Pollinations AI (Free)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label class="field-label">KHO 300+ GIỌNG ĐỌC ĐA QUỐC GIA (EDGE-TTS · 0 API KEY)</label>
+                <div class="row-flex" style="margin-bottom:8px;">
+                  <select id="tut-voice-country" style="width:150px;" onchange="filterVoicesSelect()">
+                    <option value="VN">🇻🇳 Việt Nam</option>
+                    <option value="US">🇺🇸 Hoa Kỳ (US)</option>
+                    <option value="GB">🇬🇧 Anh Quốc (UK)</option>
+                    <option value="JP">🇯🇵 Nhật Bản</option>
+                    <option value="KR">🇰🇷 Hàn Quốc</option>
+                    <option value="CN">🇨🇳 Trung Quốc</option>
+                    <option value="ALL">🌍 Tất cả (300+)</option>
+                  </select>
+                  <select id="tut-voice" style="flex:1;"></select>
+                  <button class="btn btn-sm" onclick="previewSelectedVoice()" title="Nghe thử giọng đọc AI ngay">🔊 Nghe thử</button>
+                </div>
+                <audio id="voice-preview-player" controls style="width:100%; height:34px; display:none; margin-bottom:8px;"></audio>
+                <div class="row-flex" style="justify-content:space-between;">
+                  <select id="tut-char-tag" style="max-width:220px;" title="Khoá nhân vật @tag xuyên suốt video">
+                    <option value="">Không khoá @tag nhân vật</option>
+                  </select>
+                  <button class="btn btn-vip" style="padding:11px 20px; font-size:14px;" id="btn-run-skill" onclick="runSkillPipeline()">
+                    ⚡ 1-CHẠM RA VIDEO HOÀN CHỈNH
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">🎬 Dự Án Đã Chạy (Xem Trực Tiếp, Sửa Từng Cảnh & Lấy 3 Thumbnail + 20 SEO Tags)</div>
+              <button class="btn btn-sm" onclick="loadProjects()">↻ Làm mới</button>
+            </div>
+            <div id="projects-container" class="muted">Chưa có dự án nào. Chọn 1 Skill ở trên và bấm "⚡ 1-CHẠM RA VIDEO HOÀN CHỈNH"!</div>
+          </div>
+          </div>
+        </section>
+
+        <!-- 5. CHARACTERS (@TAG) -->
+        <section id="view-characters" class="view-section">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">👤 Khoá Khuôn Mặt & Tài Sản Đồng Nhất (@tag)</div>
+              <div class="row-flex">
+                <label class="btn btn-primary btn-sm" title="Chọn nhiều ảnh đặt tên kiểu kai_1.png, kai_2.png để tự gom thành gói @kai">
+                  📂 Nhập Thư Mục Tự Gom @tag
+                  <input type="file" id="char-autogroup-input" accept="image/*" multiple hidden />
+                </label>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom:14px;">
+              <div>
+                <div class="grid-2" style="gap:10px; margin-bottom:8px;">
+                  <div><label class="field-label">TÊN TÀI SẢN (TỰ TẠO @TAG)</label><input type="text" id="char-name" placeholder="vd: minh_ceo" /></div>
+                  <div>
+                    <label class="field-label">PHÂN LOẠI</label>
+                    <select id="char-cat">
+                      <option value="NV">NV - Nhân vật</option>
+                      <option value="SP">SP - Sản phẩm</option>
+                      <option value="TP">TP - Trang phục</option>
+                      <option value="BC">BC - Bối cảnh</option>
+                      <option value="DC">ĐC - Đạo cụ</option>
+                      <option value="LG">LG - Logo</option>
+                    </select>
+                  </div>
+                </div>
+                <label class="field-label">MÔ TẢ CHI TIẾT KHOÁ ĐỒNG NHẤT (SẼ TỰ CHÈN KHI GÕ @TAG)</label>
+                <textarea id="char-desc" style="min-height:66px;" placeholder="vd: Nam doanh nhân 30 tuổi mặc vest đen tối giản, ánh sáng studio chuyên nghiệp..."></textarea>
+              </div>
+              <div style="display:flex; flex-direction:column; justify-content:space-between;">
+                <div>
+                  <label class="field-label">ẢNH THAM CHIẾU CHO GÓI @TAG</label>
+                  <label class="btn" style="width:100%; border-style:dashed; padding:18px;">
+                    + Tải ảnh tham chiếu nhân vật
+                    <input type="file" id="char-img-upload" accept="image/*" multiple hidden />
+                  </label>
+                  <div id="char-upload-preview" class="muted" style="margin-top:6px;">Chưa tải ảnh.</div>
+                </div>
+                <button class="btn btn-primary" onclick="createCharacterPack()">+ Lưu Gói Nhân Vật / Tài Sản</button>
+              </div>
+            </div>
+
+            <div class="row-flex" style="justify-content:space-between; margin-bottom:12px;">
+              <div class="pill-group" id="char-cat-filter">
+                <div class="pill active" data-val="ALL">Tất cả</div>
+                <div class="pill" data-val="NV">NV - Nhân vật</div>
+                <div class="pill" data-val="SP">SP - Sản phẩm</div>
+                <div class="pill" data-val="TP">TP - Trang phục</div>
+                <div class="pill" data-val="BC">BC - Bối cảnh</div>
+                <div class="pill" data-val="DC">ĐC - Đạo cụ</div>
+                <div class="pill" data-val="LG">LG - Logo</div>
+              </div>
+              <input type="text" id="char-search" placeholder="🔍 Tìm @tag, tên nhân vật, mô tả..." style="max-width:260px; padding:6px 10px;" oninput="renderCharactersGrid()" />
+            </div>
+            <div class="grid-3" id="characters-grid"></div>
+          </div>
+        </section>
+
+        <!-- 5B. ACCOUNTS (QUẢN LÝ TÀI KHOẢN & XOAY POOL) -->
+        <section id="view-accounts" class="view-section">
+          <div class="card">
+            <div class="row-flex" style="justify-content:space-between; margin-bottom:12px;">
+              <div class="row-flex" id="acc-groups-bar">
+                <span class="muted" style="font-weight:700;">KHO TÀI KHOẢN:</span>
+              </div>
+              <div class="row-flex">
+                <button class="btn btn-sm" onclick="addAccountGroupPrompt()">+ Kho mới</button>
+                <button class="btn btn-sm" onclick="exportAccountsJson()">⬇ Xuất JSON</button>
+                <label class="btn btn-sm">⬆ Nhập JSON <input type="file" id="acc-import-json" accept=".json" hidden /></label>
+              </div>
+            </div>
+
+            <div class="row-flex" style="margin-bottom:12px;">
+              <button class="btn btn-primary" onclick="openOfficialLoginModal()" title="Mở trang đăng nhập chính thức (OpenRouter, Meta AI, Google AI Studio, OpenAI, Fal.ai) để lấy API Key và dán lưu ngay">🌐 Đăng Nhập Lấy Key Chính Thức</button>
+              <button class="btn" onclick="openAddAccountModal()" title="Thêm 1 tài khoản / API Key vào kho xoay tự động">➕ Thêm Tài Khoản</button>
+              <button class="btn" onclick="openBulkAccountModal()" title="Nạp hàng loạt nhiều dòng theo định dạng email_hoac_uid|api_key|proxy">📧 Nạp Hàng Loạt</button>
+              <button class="btn" onclick="openProxyPoolModal()" title="Quản lý Kho Proxy: xem Proxy nào gắn cho Nick nào, trạng thái Cooldown & quy tắc tối đa 2 nick/proxy">🌐 Kho Proxy (<span id="acc-proxy-pool-cnt">0</span>)</button>
+              <button class="btn" onclick="autoAssignProxies()" title="Tự động gắn Proxy sống còn trống (< 2 nick/proxy) cho các tài khoản đang để Trực tiếp">⚡ Tự Gắn Proxy</button>
+            </div>
+
+            <div class="row-flex" style="justify-content:space-between; padding:10px 12px; background:var(--bg-input); border:1px solid var(--border); border-radius:10px; margin-bottom:14px;">
+              <div class="row-flex">
+                <span class="badge badge-tag" id="acc-stat-total">Tổng: 0</span>
+                <span class="badge badge-done" id="acc-stat-live">Đang bật LIVE: 0</span>
+                <span class="badge badge-queue" id="acc-stat-paused">Đang nghỉ: 0</span>
+                <span class="badge badge-tag" id="acc-stat-noproxy">Trực tiếp: 0</span>
+                <span class="badge badge-err" id="acc-stat-err">Lỗi: 0</span>
+                <span class="badge badge-done" id="acc-stat-health">Sức khoẻ TB: 100%</span>
+              </div>
+              <div class="row-flex">
+                <button class="btn btn-sm btn-success" onclick="checkAllAccounts()">✓ Kiểm tra LIVE (Tất cả)</button>
+                <button class="btn btn-sm" onclick="loadAccounts()">↻ Làm mới</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>STT</th>
+                    <th>Tên Tài Khoản & Nhóm</th>
+                    <th>Trạng thái</th>
+                    <th>Provider / Email / UID</th>
+                    <th>Proxy & IP</th>
+                    <th>Đã dùng / Hạn mức</th>
+                    <th>Sức khoẻ</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="accounts-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. MEDIA LIBRARY -->
+        <section id="view-library" class="view-section">
+          <div class="grid-4">
+            <div class="kpi-card"><div class="kpi-label">Tổng Tài Nguyên</div><div class="kpi-val" id="lib-kpi-total">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Video (.mp4)</div><div class="kpi-val" id="lib-kpi-video">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Hình Ảnh (.png)</div><div class="kpi-val" id="lib-kpi-image">0</div></div>
+            <div class="kpi-card"><div class="kpi-label">Tệp Đã Ghép / Audio</div><div class="kpi-val" id="lib-kpi-tools">0</div></div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <div class="row-flex">
+                <div class="pill-group" id="lib-filter-pills">
+                  <div class="pill active" data-val="ALL">Tất cả</div>
+                  <div class="pill" data-val="VIDEO">Video</div>
+                  <div class="pill" data-val="IMAGE">Ảnh</div>
+                </div>
+                <input type="text" id="lib-search" placeholder="🔍 Tìm prompt / tên tệp..." style="width:200px; padding:5px 9px;" oninput="loadLibrary()" />
+                <select id="lib-sort" style="width:140px; padding:5px 8px;" onchange="loadLibrary()">
+                  <option value="newest">Mới nhất trước</option>
+                  <option value="oldest">Cũ nhất trước</option>
+                </select>
+              </div>
+              <div class="row-flex">
+                <button class="btn btn-sm btn-success" onclick="sendDoneVideosToMerger()">✂️ Ghép tất cả Video</button>
+                <button class="btn btn-sm" onclick="openExplorer(STATE.outputDir)">📂 Mở thư mục</button>
+                <button class="btn btn-sm" onclick="loadLibrary()">↻ Quét lại</button>
+              </div>
+            </div>
+            <div class="media-grid" id="library-grid"></div>
+          </div>
+        </section>
+
+        <!-- 7. AUDIO & VIDEO MERGER (-14 LUFS) -->
+        <section id="view-audio" class="view-section">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">🎬 Ghép Nối Nhiều Clip Video (.mp4)</div>
+                <span class="badge badge-done">FFmpeg Engine</span>
+              </div>
+              <div class="row-flex" style="margin-bottom:10px;">
+                <label class="btn btn-primary btn-sm">+ Chọn tệp Video <input type="file" id="merge-file-upload" accept="video/*" multiple hidden /></label>
+                <button class="btn btn-sm" onclick="loadRecentVideosToMerger()">+ Nạp Video vừa tạo</button>
+                <button class="btn btn-sm btn-danger" onclick="mergeQueue=[]; renderMergeQueue();">Xoá danh sách</button>
+              </div>
+              <div id="merge-list" style="min-height:130px; border:1px dashed var(--border); border-radius:10px; padding:10px; margin-bottom:12px;">
+                <div class="muted">Chưa có clip nào trong danh sách ghép.</div>
+              </div>
+              <div class="grid-2" style="gap:10px; margin-bottom:10px;">
+                <div><label class="field-label">TÊN TỆP ĐẦU RA</label><input type="text" id="merge-out-name" value="Video_Hoan_Chinh.mp4" /></div>
+                <div>
+                  <label class="field-label">KHUNG HÌNH & CHUẨN HOÁ</label>
+                  <select id="merge-aspect">
+                    <option value="16:9">16:9 Full HD (-14 LUFS)</option>
+                    <option value="9:16">9:16 Shorts (-14 LUFS)</option>
+                    <option value="1:1">1:1 Vuông (-14 LUFS)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="row-flex" style="margin-bottom:12px;">
+                <label class="btn btn-sm">🎵 Chọn Nhạc Nền BGM (Tuỳ chọn) <input type="file" id="merge-bgm-upload" accept="audio/*" hidden /></label>
+                <span id="merge-bgm-label" class="muted">Không dùng BGM</span>
+              </div>
+              <button class="btn btn-primary" style="width:100%;" id="btn-run-merge" onclick="runMergeVideos()">⚡ Thực Hiện Ghép Clip Ngay</button>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title">🎧 Xử Lý Âm Thanh & Chuẩn Hoá -14 LUFS</div>
+                <span class="badge badge-tag">Broadcast Studio</span>
+              </div>
+              <div style="margin-bottom:10px;">
+                <label class="field-label">TỆP VIDEO / AUDIO GỐC</label>
+                <div class="row-flex" style="flex-wrap:nowrap;">
+                  <input type="text" id="audio-input-path" placeholder="Chọn tệp .mp4 / .mp3 / .wav..." />
+                  <label class="btn btn-sm" style="white-space:nowrap;">Chọn tệp <input type="file" id="audio-src-upload" accept="video/*,audio/*" hidden /></label>
+                </div>
+              </div>
+              <div class="grid-2" style="gap:10px; margin-bottom:10px;">
+                <div>
+                  <label class="field-label">TÁC VỤ XỬ LÝ</label>
+                  <select id="audio-action">
+                    <option value="lufs14">Chuẩn hoá âm lượng YouTube (-14 LUFS)</option>
+                    <option value="extract_mp3">Tách nhạc sang MP3 (192kbps)</option>
+                    <option value="extract_wav">Tách nhạc sang WAV (48kHz)</option>
+                    <option value="mix_bgm">Trộn nhạc nền BGM (Auto-Ducking)</option>
+                    <option value="trim_silence">Cắt khoảng lặng thừa</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">ÂM LƯỢNG NHẠC NỀN BGM (0.05 – 0.5)</label>
+                  <input type="number" id="audio-bgm-vol" value="0.18" step="0.02" min="0.05" max="0.8" />
+                </div>
+              </div>
+              <div class="row-flex" style="margin-bottom:12px;">
+                <label class="btn btn-sm">🎵 Chọn Tệp BGM <input type="file" id="audio-bgm-upload" accept="audio/*" hidden /></label>
+                <span id="audio-bgm-label" class="muted">Chưa chọn BGM</span>
+              </div>
+              <label class="row-flex" style="margin-bottom:14px; cursor:pointer;">
+                <input type="checkbox" id="audio-trim-silence" /> <span class="muted">Tự động cắt khoảng lặng thừa ở đầu bản thu</span>
+              </label>
+              <button class="btn btn-primary" style="width:100%;" id="btn-run-audio" onclick="runAudioProcess()">🎧 Chạy Xử Lý Âm Thanh</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">📦 Tệp Đã Ghép & Xử Lý Gần Đây</div>
+              <button class="btn btn-sm" onclick="openExplorer(STATE.outputDir + '\\\\media_tools')">📂 Mở thư mục Media Tools</button>
+            </div>
+            <div id="media-tools-history" class="muted">Chưa có tệp nào được xử lý.</div>
+          </div>
+        </section>
+
+        <!-- 8. LOGS -->
+        <section id="view-logs" class="view-section">
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">📜 Nhật Ký Hệ Thống (FFmpeg · TTS · AI · MCP)</div>
+              <div class="row-flex">
+                <button class="btn btn-sm" onclick="loadLogs()">↻ Làm mới</button>
+                <button class="btn btn-sm btn-danger" onclick="clearLogs()">🗑 Xoá nhật ký</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Thời gian</th><th>Mức độ</th><th>Phân hệ</th><th>Nội dung</th></tr></thead>
+                <tbody id="logs-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 9. SETTINGS -->
+        <section id="view-settings" class="view-section">
+          <div class="card">
+            <div class="tabs-bar" id="settings-tabs">
+              <button class="tab-btn active" data-stab="tab-ui">1. Chung & Proxy</button>
+              <button class="tab-btn" data-stab="tab-media">2. Tạo Media</button>
+              <button class="tab-btn" data-stab="tab-output">3. Đầu Ra & Tên Tệp</button>
+              <button class="tab-btn" data-stab="tab-api">4. AI Prompt & API</button>
+              <button class="tab-btn" data-stab="tab-mcp">5. MCP & IDE Ngoài</button>
+              <button class="tab-btn" data-stab="tab-pet">6. Thú Cưng Trợ Lý</button>
+            </div>
+
+            <div id="tab-ui" class="stab-pane">
+              <div class="grid-2">
+                <div>
+                  <label class="field-label">6 CHỦ ĐỀ MÀU NỀN CHUẨN MAC</label>
+                  <div class="pill-group" id="theme-pills" style="margin-bottom:12px;">
+                    <div class="pill active" data-val="ocean-slate">Đại Dương Đá Phiến</div>
+                    <div class="pill" data-val="nebula-purple">Tím Tinh Vân</div>
+                    <div class="pill" data-val="pearl-light">Sáng Ngọc Trai (Light Mac)</div>
+                    <div class="pill" data-val="emerald-dark">Xanh Ngọc Bích</div>
+                    <div class="pill" data-val="amber-dark">Đỏ Hổ Phách</div>
+                    <div class="pill" data-val="titan-gray">Xám Titan</div>
+                  </div>
+                  <label class="field-label">7 TÔNG MÀU NÚT NHẤN APPLE</label>
+                  <div class="pill-group" id="accent-pills">
+                    <div class="pill active" data-val="apple-blue">Apple Blue</div>
+                    <div class="pill" data-val="sunset">Sunset Cam</div>
+                    <div class="pill" data-val="violet">Violet Tím</div>
+                    <div class="pill" data-val="emerald">Emerald Ngọc</div>
+                    <div class="pill" data-val="ocean">Ocean Lam</div>
+                    <div class="pill" data-val="rose">Rose Hồng</div>
+                    <div class="pill" data-val="slate">Slate Xám</div>
+                  </div>
+                </div>
+                <div>
+                  <div class="row-flex" style="justify-content:space-between; margin-bottom:6px;">
+                    <label class="field-label" style="margin:0;">CẤU HÌNH PROXY CHUNG (HTTP & SOCKS5)</label>
+                    <span class="badge badge-tag" id="proxy-mode-badge">Direct IP</span>
+                  </div>
+                  <div class="pill-group" id="proxy-proto-pills" style="margin-bottom:8px;">
+                    <div class="pill active" data-val="auto">Tự nhận diện</div>
+                    <div class="pill" data-val="http">HTTP / HTTPS</div>
+                    <div class="pill" data-val="socks5">SOCKS5</div>
+                  </div>
+                  <input type="text" id="set-proxy" placeholder="ip:port:user:pass hoặc socks5://user:pass@ip:port (để trống = Direct IP)" style="margin-bottom:8px;" />
+                  <div class="row-flex" style="margin-bottom:8px;">
+                    <button class="btn btn-sm btn-primary" onclick="checkCurrentIp()">🌐 Kiểm tra IP & Proxy</button>
+                    <button class="btn btn-sm btn-success" onclick="saveProxyQuick()">💾 Lưu Proxy</button>
+                    <button class="btn btn-sm" onclick="clearProxyQuick()">🧹 Direct IP</button>
+                  </div>
+                  <div id="ip-check-result" class="muted" style="margin-bottom:10px;">Hỗ trợ ip:port, ip:port:user:pass, http://..., socks5://...</div>
+                  <label class="row-flex" style="margin-bottom:6px; cursor:pointer;">
+                    <input type="checkbox" id="set-auto-rotate" checked /> <span class="muted">Tự động xoay đổi Tài Khoản khi chạm giới hạn lượt</span>
+                  </label>
+                  <label class="row-flex" style="cursor:pointer;">
+                    <input type="checkbox" id="set-sound-notify" checked /> <span class="muted">Phát âm báo nhẹ khi hoàn tất lô Job</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div id="tab-media" class="stab-pane" style="display:none;">
+              <div class="grid-2">
+                <div>
+                  <label class="field-label">NGUỒN TẠO ẢNH MẶC ĐỊNH</label>
+                  <select id="set-img-provider">
+                    <option value="auto">Auto (Gemini/OpenAI → Pollinations → Thẻ Kính Nổi)</option>
+                    <option value="pollinations">Pollinations AI (Miễn phí)</option>
+                    <option value="motion-card">Thẻ Kính Nổi 2D (Siêu nhanh Offline)</option>
+                    <option value="gemini">Gemini Imagen 3</option>
+                    <option value="openai">OpenAI DALL-E 3</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">SỐ LUỒNG XỬ LÝ TỐI ĐA</label>
+                  <input type="number" id="set-max-threads" value="4" min="1" max="16" />
+                </div>
+                <div>
+                  <label class="field-label">ÂM LƯỢNG NHẠC NỀN BGM MẶC ĐỊNH</label>
+                  <input type="number" id="set-bgm-vol" value="0.18" step="0.02" min="0.05" max="0.8" />
+                </div>
+                <div style="display:flex; align-items:flex-end; padding-bottom:6px;">
+                  <label class="row-flex" style="cursor:pointer;">
+                    <input type="checkbox" id="set-use-nvenc" /> <span class="muted">Ưu tiên tăng tốc phần cứng GPU NVIDIA NVENC (nếu có)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div id="tab-api" class="stab-pane" style="display:none;">
+              <p class="muted" style="margin-bottom:12px;">Tool chạy sẵn 100% không cần API Key (dùng Edge-TTS + Pollinations/Glass Motion Card + Offline Skill Engine). Nhập thêm Key bên dưới để nâng cấp kịch bản & tạo ảnh AI cao cấp hơn:</p>
+              <div class="grid-2">
+                <div><label class="field-label">MUSE / OPENROUTER / BYTEPLUS BASE URL</label><input type="text" id="set-muse-url" placeholder="https://openrouter.ai/api/v1 hoặc https://api.meta.ai/v1" /></div>
+                <div><label class="field-label">MUSE / SEEDREAM / SEEDANCE API KEY</label><input type="password" id="set-muse-key" placeholder="sk-or-... / API Key chính thức" /></div>
+                <div><label class="field-label">GEMINI API KEY (Gemini 2.0 Flash + Imagen 3)</label><input type="password" id="set-gemini" placeholder="AIza..." /></div>
+                <div><label class="field-label">OPENAI API KEY (GPT-4o-mini + DALL-E 3)</label><input type="password" id="set-openai" placeholder="sk-..." /></div>
+                <div><label class="field-label">ANTHROPIC CLAUDE API KEY</label><input type="password" id="set-anthropic" placeholder="sk-ant-..." /></div>
+                <div><label class="field-label">OLLAMA LOCAL URL & MODEL</label><input type="text" id="set-ollama" placeholder="http://127.0.0.1:11434" /></div>
+              </div>
+            </div>
+
+            <div id="tab-output" class="stab-pane" style="display:none;">
+              <div class="grid-2">
+                <div>
+                  <label class="field-label">THƯ MỤC LƯU THÀNH PHẨM</label>
+                  <input type="text" id="set-output-dir" />
+                </div>
+                <div>
+                  <label class="field-label">MẪU TÊN TỆP TỰ ĐỘNG (12 BIẾN)</label>
+                  <input type="text" id="set-fname-tpl" />
+                </div>
+              </div>
+              <div style="margin-top:10px;">
+                <label class="field-label">BẤM ĐỂ CHÈN NHANH 12 BIẾN TÊN TỆP:</label>
+                <div class="pill-group" id="fname-vars"></div>
+              </div>
+            </div>
+
+            <div id="tab-mcp" class="stab-pane" style="display:none;">
+              <p class="muted" style="margin-bottom:10px;">Kết nối Muse Studio Pro với Antigravity, Claude Desktop, Cursor hoặc Windsurf qua giao thức MCP chuẩn (5 công cụ MCP tích hợp sẵn):</p>
+              <pre id="mcp-json-box" style="background:var(--bg-input); border:1px solid var(--border); padding:12px; border-radius:10px; overflow-x:auto; font-size:12px; color:#38bdf8;"></pre>
+              <button class="btn btn-sm btn-primary" style="margin-top:10px;" onclick="copyMcpConfig()">📋 Copy Cấu Hình MCP JSON</button>
+            </div>
+
+            <div id="tab-pet" class="stab-pane" style="display:none;">
+              <label class="field-label">CHỌN 1 TRONG 8 LOÀI THÚ CƯNG TRỢ LÝ AI</label>
+              <div class="pill-group" id="pet-pills">
+                <div class="pill active" data-val="🐱">🐱 Miu Mèo</div>
+                <div class="pill" data-val="🦊">🦊 Cáo Lửa</div>
+                <div class="pill" data-val="🐶">🐶 Shiba</div>
+                <div class="pill" data-val="🦉">🦉 Cú Tri Thức</div>
+                <div class="pill" data-val="🐼">🐼 Gấu Trúc</div>
+                <div class="pill" data-val="🐰">🐰 Thỏ Ngọc</div>
+                <div class="pill" data-val="🐉">🐉 Rồng Con</div>
+                <div class="pill" data-val="🤖">🤖 Bot AI</div>
+              </div>
+            </div>
+
+            <div style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+              <button class="btn btn-primary" onclick="saveSettings()">💾 Lưu Toàn Bộ Cài Đặt</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- FLOATING PET ASSISTANT -->
+  <button class="pet-fab" id="pet-fab" title="Mở Trợ Lý Thú Cưng AI — Viết kịch bản & Prompt 1 chạm">🐱</button>
+  <div class="pet-panel" id="pet-panel">
+    <div class="pet-header">
+      <div class="row-flex">
+        <span id="pet-header-icon" style="font-size:20px;">🐱</span>
+        <div>
+          <strong id="pet-header-name">Miu Studio</strong>
+          <span class="badge badge-done" id="pet-level-badge" style="margin-left:4px;">Lv.2 · 60 XP</span>
+        </div>
+      </div>
+      <div class="row-flex">
+        <button class="btn btn-sm" onclick="petNewSession()" title="Tạo phiên trò chuyện mới">+ Phiên</button>
+        <button class="btn btn-sm" onclick="togglePet()">✕</button>
+      </div>
+    </div>
+    <div style="padding:6px 10px; background:var(--bg-input); border-bottom:1px solid var(--border);">
+      <select id="pet-session-select" style="padding:4px 8px; font-size:12px;" onchange="renderPetSession()"></select>
+    </div>
+    <div class="pet-body" id="pet-messages"></div>
+    <div class="row-flex" style="padding:6px 10px; border-top:1px solid var(--border); background:var(--bg-sidebar);">
+      <button class="btn btn-sm" onclick="petSuggest5Prompts()">✨ Gợi ý 5 Prompt</button>
+      <button class="btn btn-sm" onclick="petDiagnoseSystem()">🩺 Chẩn đoán</button>
+      <button class="btn btn-sm" onclick="openPetMemoryModal()">📒 Sổ tay</button>
+      <label class="btn btn-sm">🖼️ Ảnh <input type="file" id="pet-img-upload" accept="image/*" hidden /></label>
+    </div>
+    <div class="pet-footer">
+      <input type="text" id="pet-input" placeholder="Nhập ý tưởng cảnh quay..." onkeydown="if(event.key==='Enter') sendPetChat()" />
+      <button class="btn btn-primary btn-sm" onclick="sendPetChat()">Gửi</button>
+    </div>
+  </div>
+
+  <!-- MODAL PREVIEW / TAG PICKER -->
+  <div class="modal-backdrop" id="modal-backdrop" onclick="if(event.target===this) closeModal()">
+    <div class="modal-box" id="modal-box"></div>
+  </div>
+
+  <div class="toast-box" id="toast-box"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
