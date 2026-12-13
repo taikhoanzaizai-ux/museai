@@ -1401,20 +1401,21 @@ def api_list_accounts(group: Optional[str] = None):
 
 @app.post("/api/accounts")
 def api_add_account(req: AccountCreateRequest):
+    muse_web = req.provider.strip() == "Muse Web"
     acc = {
         "id": f"acc_{uuid.uuid4().hex[:8]}",
         "name": req.name.strip() or f"acc_{uuid.uuid4().hex[:4]}",
         "group": req.group.strip() or "Kho Chính",
         "provider": req.provider.strip() or "Gemini API",
         "uid": req.uid.strip(),
-        "api_key": req.api_key.strip(),
+        "api_key": "" if muse_web else req.api_key.strip(),
         "proxy": req.proxy.strip() or "Trực tiếp",
-        "status": "LIVE",
+        "status": "UNVERIFIED" if muse_web else "LIVE",
         "enabled": True,
         "single_use": req.single_use,
         "used_count": 0,
         "daily_limit": max(1, int(req.daily_limit)),
-        "health": 100,
+        "health": 0 if muse_web else 100,
         "note": req.note.strip(),
         "created_at": datetime.now().isoformat(),
     }
@@ -1575,6 +1576,9 @@ def api_toggle_account(acc_id: str):
 def _verify_single_account(a: Dict[str, Any]) -> None:
     import httpx
     prov = (a.get("provider") or "").lower()
+    if prov == "muse web":
+        a["status"] = "UNVERIFIED" if a.get("enabled", True) else "PAUSED"
+        return
     key = (a.get("api_key") or "").strip()
     acc_proxy = get_active_proxy(a.get("proxy"))
     if "pollinations" in prov or "edge-tts" in prov or "offline" in prov:
@@ -1652,7 +1656,7 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
     elif "eleven" in prov:
         default_url = "https://elevenlabs.io/"
 
-    url = str(payload.get("url") or default_url).strip()
+    url = "https://muse.ai/" if prov == "muse web" else str(payload.get("url") or default_url).strip()
     profile_dir = BASE_DIR / "data" / "browser_profiles" / sanitize_slug(acc["id"], 24)
     profile_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1668,6 +1672,7 @@ def api_open_account_web(acc_id: str, payload: Dict[str, Any] = {}):
                 b,
                 f"--user-data-dir={str(profile_dir)}",
                 "--no-first-run",
+                "--new-window",
                 url,
             ])
             add_log("INFO", "Tài Khoản", f"Đã mở cửa sổ trình duyệt phân vùng riêng cho {acc['name']} ({url})")

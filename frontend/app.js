@@ -756,7 +756,10 @@ async function loadAccounts() {
     tb.innerHTML = STATE.accounts.map((a, idx) => {
       const h = Number(a.health ?? 100);
       const hColor = h >= 80 ? "#10b981" : (h >= 40 ? "#f59e0b" : "#ef4444");
-      const stBadge = a.status === "LIVE" && a.enabled
+      const isMuseWeb = a.provider === "Muse Web";
+      const stBadge = isMuseWeb && a.enabled
+        ? `<span class="badge badge-queue">Xem phiên trên Web</span>`
+        : a.status === "LIVE" && a.enabled
         ? `<span class="badge badge-done">LIVE</span>`
         : (a.status === "ERROR" ? `<span class="badge badge-err">LỖI</span>` : `<span class="badge badge-queue">NGHỈ</span>`);
       const maskedKey = a.api_key ? (a.api_key.slice(0, 6) + "••••" + a.api_key.slice(-4)) : "Không cần Key";
@@ -801,6 +804,23 @@ async function loadAccounts() {
 function selectAccGroup(g) {
   STATE.selectedAccGroup = g;
   loadAccounts();
+}
+
+async function addMuseWebAccount() {
+  const nickname = window.prompt("Tên hồ sơ Muse");
+  if (!nickname?.trim()) return;
+  try {
+    const group = STATE.selectedAccGroup === "ALL" ? (STATE.accountGroups[0] || "Kho Chính") : STATE.selectedAccGroup;
+    const result = await api("/api/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: nickname.trim(), provider: "Muse Web", group }),
+    });
+    await loadAccounts();
+    await openAccountWeb(result.account.id);
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 function openOfficialLoginModal() {
