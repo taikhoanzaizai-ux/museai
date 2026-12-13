@@ -19,8 +19,9 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 MUSE_URL = "https://muse.ai/"
+MG_MUSE_ROOT = Path(r"D:\Codex\Quân Muse\TOOL MUSE - AUTO TẠO VIDEO TỪ SKILL\MG_MUSE")
 REPOSITORY = "taikhoanzaizai-ux/museai"
 CONTENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/contents/"
 
@@ -152,7 +153,7 @@ class MuseClient:
             path = Path(config_path)
             config = json.loads(path.read_text(encoding="utf-8-sig"))
             servers = config.get("mcpServers", {})
-            server = servers.get("nhd-museai")
+            server = servers.get("mg-muse") or servers.get("nhd-museai")
             if server is None and len(servers) == 1:
                 server = next(iter(servers.values()))
         if not server or not server.get("command"):
@@ -333,6 +334,7 @@ class StudioServices:
 
 
 PAGES = {
+    "mg": "MG Muse · Skill",
     "text": "Văn bản → Video", "image": "Ảnh → Video",
     "character": "Video đồng nhất", "still": "Ảnh theo kịch bản",
     "workflow": "Workflow", "youtube": "Kịch bản YouTube",
@@ -586,8 +588,17 @@ class CardStudio(StudioServices):
         self.speech_rate = tk.IntVar(value=0)
         self.ffmpeg = tk.StringVar(value=r"D:\Codex\Muse\ffmpeg\bin\ffmpeg.exe")
         self.page = "text"
-        self.muse_profiles = MuseProfiles(
-            Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "QMG Muse Studio" / "MuseAccounts")
+        portable_accounts = Path(__file__).resolve().parent / "MuseAccounts"
+        local_accounts = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "QMG Muse Studio" / "MuseAccounts"
+        self.muse_profiles = MuseProfiles(portable_accounts if portable_accounts.is_dir() else local_accounts)
+        mg_bridge = MG_MUSE_ROOT / "bin" / "mg-mcp-bridge.exe"
+        self.mg_bridge = tk.StringVar(value=str(mg_bridge))
+        self.use_mg = tk.BooleanVar(value=mg_bridge.is_file())
+        self.mg_skill = tk.StringVar()
+        self.mg_topic = tk.StringVar()
+        self.mg_duration = tk.IntVar(value=60)
+        self.mg_job_id = tk.StringVar()
+        self.mg_project_id = tk.StringVar()
         self.boards = {mode: [new_card(mode)] for mode in CARD_MODES}
         self.boards["youtube"].append(new_card("youtube"))
         self.boards["workflow"] = []
@@ -616,7 +627,7 @@ class CardStudio(StudioServices):
                  bg="#142d27", fg="#ffffff", font=("Segoe UI", 17, "bold")).pack(fill="x")
         self.nav = {}
         for heading, pages in [
-            ("SẢN XUẤT", ("text", "image", "character", "still", "workflow")),
+            ("SẢN XUẤT", ("text", "image", "character", "still", "workflow", "mg")),
             ("CÔNG CỤ", ("youtube", "voice", "upscale")),
             ("KẾT NỐI", ("accounts", "proxy", "settings")),
         ]:
@@ -666,6 +677,8 @@ class CardStudio(StudioServices):
             self.build_board()
         elif page == "settings":
             self.build_settings()
+        elif page == "mg":
+            self.build_mg_page()
         elif page == "upscale":
             self.build_upscale()
         elif page == "accounts":
@@ -1097,6 +1110,9 @@ class CardStudio(StudioServices):
             card["prompt"] = editor.get("1.0", "end-1c")
         cards = [selected] if selected else list(self.boards[self.page])
         active = [card for card in cards if card["prompt"].strip() or card["files"]]
+        if self.use_mg.get() and active and all(c["mode"] in ("text", "image", "character", "still") for c in active):
+            self.submit_mg_cards(active)
+            return
         if self.page == "text" or (active and all(c["mode"] == "text" for c in active)):
             self.submit_muse_web(active)
             return
@@ -1125,6 +1141,95 @@ class CardStudio(StudioServices):
             return
         if messagebox.askyesno("Gửi tới Muse", f"Gửi {len(jobs)} card theo thứ tự đang hiển thị?"):
             self.start_card_job(spec, self.send_cards, jobs)
+
+    def build_mg_page(self):
+        ttk.Checkbutton(self.body, text="Dùng MG Muse cho các card video và ảnh",
+                        variable=self.use_mg).pack(anchor="w", pady=5)
+        row = ttk.Frame(self.body)
+        row.pack(fill="x")
+        ttk.Entry(row, textvariable=self.mg_bridge).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.button(row, "Chọn cầu MCP", lambda: self.pick_path(self.mg_bridge, "*.exe"))
+        row = ttk.Frame(self.body)
+        row.pack(fill="x", pady=5)
+        for label, tool in (("Kiểm tra kết nối", "mg_muse_system_status"),
+                            ("Danh sách Skill", "mg_muse_list_pro_skills"),
+                            ("Trạng thái hàng đợi", "mg_muse_get_jobs_status")):
+            self.button(row, label, lambda name=tool: self.mg_action(name, {}))
+        ttk.Label(self.body, text="Mã Skill từ danh sách").pack(anchor="w", pady=(12, 0))
+        ttk.Entry(self.body, textvariable=self.mg_skill, width=46).pack(anchor="w", pady=3)
+        ttk.Label(self.body, text="Chủ đề video").pack(anchor="w")
+        ttk.Entry(self.body, textvariable=self.mg_topic).pack(fill="x", pady=3)
+        ttk.Label(self.body, text="Thời lượng dự kiến (giây)").pack(anchor="w")
+        ttk.Spinbox(self.body, from_=1, to=3600, textvariable=self.mg_duration, width=9).pack(anchor="w", pady=3)
+        self.button(self.body, "Tạo video theo Skill", self.run_mg_skill, accent=True)
+        ttk.Label(self.body, text="Lấy MP4 theo mã tác vụ hoặc mã dự án").pack(anchor="w", pady=(12, 0))
+        for label, variable in (("Mã tác vụ", self.mg_job_id), ("Mã dự án", self.mg_project_id)):
+            ttk.Label(self.body, text=label).pack(anchor="w")
+            ttk.Entry(self.body, textvariable=variable, width=46).pack(anchor="w", pady=3)
+        self.button(self.body, "Lấy MP4", self.export_mg_video)
+
+    def mg_action(self, name, args):
+        if self.running:
+            return
+        bridge = Path(self.mg_bridge.get().strip())
+        if not bridge.is_file() or bridge.name.lower() != "mg-mcp-bridge.exe":
+            messagebox.showerror("MG Muse", "Chọn bin\\mg-mcp-bridge.exe trong bộ MG MUSE.")
+            return
+        self.start_card_job((str(bridge.resolve()),), self.call_mg_tool, name, args)
+
+    def call_mg_tool(self, client, _spec, name, args):
+        try:
+            result = client.request("tools/call", {"name": name, "arguments": args},
+                                    timeout=180 if args else 20)
+        except TimeoutError as exc:
+            raise RuntimeError("MG Muse chưa phản hồi. Kiểm tra MG MUSE đang mở và đã kích hoạt. "
+                               "Nếu vừa tạo tác vụ, xem hàng đợi trước khi gửi lại.") from exc
+        self.events.put(("account_result", result))
+        self.events.put(("status", "MG Muse báo lỗi" if result.get("isError") else "Đã nhận phản hồi MG Muse"))
+
+    def run_mg_skill(self):
+        skill, topic = self.mg_skill.get().strip(), self.mg_topic.get().strip()
+        try:
+            duration = self.mg_duration.get()
+        except tk.TclError:
+            duration = 0
+        if not skill or not topic or duration <= 0:
+            messagebox.showerror("MG Muse", "Nhập mã Skill, chủ đề và thời lượng lớn hơn 0.")
+            return
+        self.mg_action("mg_muse_create_skill_video_1click",
+                       {"skill_id": skill, "topic": topic, "duration_sec": duration})
+
+    def export_mg_video(self):
+        job, project = self.mg_job_id.get().strip(), self.mg_project_id.get().strip()
+        if bool(job) == bool(project):
+            messagebox.showerror("MG Muse", "Nhập đúng một mã tác vụ hoặc mã dự án.")
+            return
+        folder = filedialog.askdirectory(title="Chọn thư mục xuất video từ MG Muse")
+        if folder:
+            args = {"job_id": job} if job else {"project_id": project}
+            self.mg_action("mg_muse_inspect_and_get_video", {**args, "export_to_folder": folder})
+
+    def submit_mg_cards(self, cards):
+        bridge = Path(self.mg_bridge.get().strip())
+        if not bridge.is_file() or bridge.name.lower() != "mg-mcp-bridge.exe":
+            messagebox.showerror("MG Muse", "Chọn cầu MCP trong mục MG Muse · Skill.")
+            return
+        ratio = self.ratio.get()
+        if ratio not in ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"):
+            messagebox.showerror("MG Muse", "Tỷ lệ này không có trong danh sách của MG Muse.")
+            return
+        jobs = []
+        for index, card in enumerate(cards, 1):
+            prompt = " ".join(part for part in (self.prefix.get().strip(), card["prompt"].strip()) if part)
+            if not prompt:
+                messagebox.showerror("MG Muse", f"Card {index} cần mô tả.")
+                return
+            args = {"prompt": prompt, "ratio": ratio}
+            if card["files"]:
+                args["refImages"] = card["files"]
+            name = "mg_muse_generate_image" if card["mode"] == "still" else "mg_muse_generate_video"
+            jobs.append((card, name, args))
+        self.start_card_job((str(bridge.resolve()),), self.send_cards, jobs)
 
     def submit_muse_web(self, cards):
         try:
